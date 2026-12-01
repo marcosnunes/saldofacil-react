@@ -1787,3 +1787,14 @@ input[type="file"] {
     clip-path: none !important;
   }
 }
+/* Contêiner do gráfico anual: altura segue o ResponsiveContainer */
+.yearly-chart-box {
+  position: relative;
+  width: 100%;
+  background: linear-gradient(135deg, #ffffff 0%, #f9f9fa 100%);
+  border-radius: 12px;
+  padding: 1rem 0.5rem;
+  border: 1px solid #e0e6ed;
+  box-sizing: border-box;
+  overflow: hidden;
+}
