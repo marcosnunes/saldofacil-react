@@ -1787,3 +1787,8 @@ input[type="file"] {
     clip-path: none !important;
   }
 }
+/* Altura automática para gráficos com ResponsiveContainer de altura fixa */
+.chart-container.chart-container--auto {
+  height: auto !important;
+  overflow: hidden !important;
+}

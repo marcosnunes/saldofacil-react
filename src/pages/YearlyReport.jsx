@@ -132,8 +132,8 @@ export default function YearlyReport() {
                 <p>Nenhum dado disponível</p>
               </div>
             ) : (
-              <div className="chart-container">
-                <ResponsiveContainer width="100%" height={400}>
+              <div className="chart-container chart-container--auto">
+                <ResponsiveContainer width="100%" height={320}>
                   <BarChart data={yearlyData} {...chartConfig}>
                     <CartesianGrid {...chartConfig.cartesianGrid} />
                     <XAxis 
@@ -144,7 +144,7 @@ export default function YearlyReport() {
                     <YAxis 
                       stroke="#525f7f"
                       style={{ fontSize: '0.875rem' }}
-                      tickFormatter={(value) => `R$ ${(value / 1000).toFixed(0)}k`}
+                      tickFormatter={(value) => `R$ ${(value / 1000).toFixed(1).replace('.', ',')}k`}
                     />
                     <Tooltip 
                       {...chartConfig.tooltip}
