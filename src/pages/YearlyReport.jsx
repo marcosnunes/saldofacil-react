@@ -132,7 +132,7 @@ export default function YearlyReport() {
                 <p>Nenhum dado disponível</p>
               </div>
             ) : (
-              <div className="chart-container chart-container--auto">
+              <div className="yearly-chart-box">
                 <ResponsiveContainer width="100%" height={320}>
                   <BarChart data={yearlyData} {...chartConfig}>
                     <CartesianGrid {...chartConfig.cartesianGrid} />
