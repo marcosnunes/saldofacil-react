@@ -143,8 +143,8 @@ export default function Dashboard() {
                   <path fill="#ffb900" d="M12 12h10v10H12z" />
                 </svg>
                 <span className="btn-ms-store-text">
-                  <small>Baixe grátis para Windows</small>
-                  <strong>Instalar na Microsoft Store</strong>
+                  <small>Versão paga para Windows com IA</small>
+                  <strong>Comprar na Microsoft Store</strong>
                 </span>
                 <i className="material-icons" aria-hidden="true">arrow_forward</i>
               </a>
