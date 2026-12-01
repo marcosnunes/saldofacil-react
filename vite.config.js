@@ -68,7 +68,7 @@ export default defineConfig(() => {
             handler: 'NetworkOnly',
           },
           {
-            urlPattern: /^https:\/\/api\.frankfurter\.app\/.*$/i,
+            urlPattern: /^https:\/\/api\.frankfurter\.dev\/.*$/i,
             handler: 'NetworkOnly',
           },
           {
@@ -109,7 +109,7 @@ export default defineConfig(() => {
     },
     server: {
       headers: {
-        'Content-Security-Policy': "default-src 'self'; base-uri 'self'; object-src 'none'; form-action 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval' https://apis.google.com https://*.google.com https://accounts.google.com https://www.gstatic.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' data: https://fonts.gstatic.com; img-src 'self' data: blob:; frame-src 'self' https://*.firebaseapp.com https://accounts.google.com https://*.google.com; worker-src 'self' blob:; connect-src 'self' https://firebase.googleapis.com https://firebaseappcheck.googleapis.com https://apis.google.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://*.google.com https://accounts.google.com https://*.firebaseio.com wss://*.firebaseio.com https://api.bcb.gov.br https://api.frankfurter.app"
+        'Content-Security-Policy': "default-src 'self'; base-uri 'self'; object-src 'none'; form-action 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval' https://apis.google.com https://*.google.com https://accounts.google.com https://www.gstatic.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' data: https://fonts.gstatic.com; img-src 'self' data: blob:; frame-src 'self' https://*.firebaseapp.com https://accounts.google.com https://*.google.com; worker-src 'self' blob:; connect-src 'self' https://firebase.googleapis.com https://firebaseappcheck.googleapis.com https://apis.google.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://*.google.com https://accounts.google.com https://*.firebaseio.com wss://*.firebaseio.com https://api.bcb.gov.br https://api.frankfurter.dev"
       }
     }
   }

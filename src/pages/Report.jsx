@@ -135,10 +135,15 @@ export default function Report() {
       return;
     }
 
-    fetch(`https://open.er-api.com/v6/latest/BRL`)
-      .then(res => res.json())
+    fetch(`https://api.frankfurter.dev/v1/latest?base=BRL&symbols=${selectedCurrency}`)
+      .then(res => {
+        if (!res.ok) throw new Error(`Falha ao buscar cotação: ${res.status}`);
+        return res.json();
+      })
       .then(data => {
-        setExchangeRate(data.rates[selectedCurrency] || 1);
+        const rate = data.rates?.[selectedCurrency];
+        if (!Number.isFinite(rate)) throw new Error(`Cotação indisponível para ${selectedCurrency}`);
+        setExchangeRate(rate);
       })
       .catch(console.error);
   }, [selectedCurrency]);
