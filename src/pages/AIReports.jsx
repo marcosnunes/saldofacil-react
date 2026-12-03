@@ -5,7 +5,7 @@ import { useAuth } from "../contexts/AuthContext";
 import { Navigation } from "../components";
 import { fetchAndSaveDataForAI, formatCurrency } from "../utils/helpers";
 import {
-  EMPTY_MEMORY, loadAIMemory, saveAIMemory, memoryToPrompt, findCategory,
+  EMPTY_MEMORY, loadAIMemory, saveAIMemory, memoryToPrompt,
   parseMemoryCommand, addFact, addAlias, addExample, hasMemory,
 } from "../utils/aiMemory";
 import { buildIndex, search } from "../utils/aiSearch";
@@ -139,13 +139,12 @@ export default function AIReports() {
       if (import.meta.env.DEV) console.warn("Unable to clear the legacy AI cache.");
     }
 
-    const year = getYear();
-    if (user && year) {
+    if (user) {
       setIsDataReady(false);
       setReport("Preparando dados para análise...");
       (async () => {
         try {
-          const result = await fetchAndSaveDataForAI(user.uid, year);
+          const result = await fetchAndSaveDataForAI(user.uid);
           if (result) {
             setFullData(result);
             setIsDataReady(true);
@@ -163,12 +162,10 @@ export default function AIReports() {
           setReport("Erro ao preparar dados para análise. Tente novamente.");
         }
       })();
-    } else if (!year) {
-      setReport("Erro: Ano não especificado.");
     } else {
       setReport("Aguardando autenticação do usuário...");
     }
-  }, [user, getYear]);
+  }, [user]);
 
   useEffect(() => {
     if (chatEndRef.current) {
@@ -241,346 +238,170 @@ export default function AIReports() {
     });
   }, [user]);
 
-  function criarContextoInteligente(pergunta) {
-    if (!fullData) return "Não há dados de gastos disponíveis.";
-
-    const perguntaLower = pergunta.toLowerCase();
-    const { raw, summary } = fullData;
-
-    const meses = ['janeiro', 'fevereiro', 'março', 'abril', 'maio', 'junho',
-      'julho', 'agosto', 'setembro', 'outubro', 'novembro', 'dezembro'];
-
-    // 1. PERGUNTAS SOBRE MÚLTIPLOS SALDOS
-    const contemSaldoFinalOuInicial = perguntaLower.match(/saldos? (finais?|iniciais?)/);
-    
-    if (contemSaldoFinalOuInicial) {
-      const mesesEncontrados = meses
-        .filter(mes => perguntaLower.includes(mes))
-        .map(mes => mes.charAt(0).toUpperCase() + mes.slice(1));
-
-      if (mesesEncontrados.length > 0 && raw) {
-        const dadosMesesMultiplos = {};
-
-        mesesEncontrados.forEach(mesCap => {
-          const dadosMes = raw[mesCap];
-          if (dadosMes) {
-            dadosMesesMultiplos[mesCap] = {
-              saldoInicial: dadosMes.initialBalance || 0,
-              saldoFinal: dadosMes.finalBalance || 0,
-              totalCredito: dadosMes.totalCredit || 0,
-              totalDebito: dadosMes.totalDebit || 0,
-              balance: dadosMes.balance || 0
-            };
-          }
-        });
-
-        const resultado = {
-          tipoAnalise: "saldos_multiplos",
-          meses: dadosMesesMultiplos
-        };
-
-        return JSON.stringify(resultado, null, 2);
-      }
-    }
-
-    // 1.5 RANKING DE MESES (mais/menos dispendioso, maior gasto etc.)
-    const mencionaMes = meses.some(mes => perguntaLower.includes(mes));
-    if (
-      raw && !mencionaMes &&
-      perguntaLower.match(/dispendios|\bmeses\b|\bmês\b|\bmes\b|mensal|mensais/) &&
-      perguntaLower.match(/mais|menos|maior|menor|caro|barato|dispendios|gast|receb|ganh|economi/)
-    ) {
-      const mesesRanking = Object.keys(raw).map(mes => ({
-        mes,
-        totalDebito: Number(raw[mes]?.totalDebit) || 0,
-        totalCredito: Number(raw[mes]?.totalCredit) || 0,
-        saldoFinal: Number(raw[mes]?.finalBalance) || 0,
-      })).filter(m => m.totalDebito || m.totalCredito);
-
-      const porDebito = [...mesesRanking].sort((a, b) => b.totalDebito - a.totalDebito);
-      const porCredito = [...mesesRanking].sort((a, b) => b.totalCredito - a.totalCredito);
-
-      return JSON.stringify({
-        tipoAnalise: "ranking_mensal",
-        mesComMaiorGasto: porDebito[0] || null,
-        mesComMenorGasto: porDebito[porDebito.length - 1] || null,
-        mesComMaiorReceita: porCredito[0] || null,
-        mesesOrdenadosPorGasto: porDebito
-      }, null, 2);
-    }
-
-    // 2. PERGUNTAS SOBRE GASTOS POR CATEGORIA
-    if (perguntaLower.match(/gast(o|ei|os)|categor|onde|estabelecimento|compra/)) {
-      const gastosPorEstabelecimento = {};
-
-      Object.keys(raw || {}).forEach(mes => {
-        const mesData = raw[mes];
-        if (mesData.debitos) {
-          mesData.debitos.forEach(d => {
-            const estabelecimento = d.descricao.split(' - ')[0].trim();
-            if (!gastosPorEstabelecimento[estabelecimento]) {
-              gastosPorEstabelecimento[estabelecimento] = {
-                total: 0,
-                quantidade: 0
-              };
-            }
-            gastosPorEstabelecimento[estabelecimento].total += d.valor;
-            gastosPorEstabelecimento[estabelecimento].quantidade += 1;
-          });
-        }
-      });
-
-      const topGastos = Object.entries(gastosPorEstabelecimento)
-        .sort((a, b) => b[1].total - a[1].total)
-        .slice(0, 10)
-        .map(([nome, dados]) => ({
-          estabelecimento: nome,
-          totalGasto: dados.total,
-          quantidadeCompras: dados.quantidade,
-          mediaGasto: dados.total / dados.quantidade
-        }));
-
-      return JSON.stringify({
-        tipoAnalise: "gastos_por_categoria",
-        topEstabelecimentos: topGastos,
-        totalGeral: Object.values(gastosPorEstabelecimento).reduce((acc, e) => acc + e.total, 0)
-      }, null, 2);
-    }
-
-    // 3. PERGUNTAS SOBRE MÊS ESPECÍFICO
-    const mesEspecifico = meses.find(mes => perguntaLower.includes(mes));
-
-    if (mesEspecifico && raw && !contemSaldoFinalOuInicial) {
-      const mesCap = mesEspecifico.charAt(0).toUpperCase() + mesEspecifico.slice(1);
-      const dadosMes = raw[mesCap];
-
-      if (dadosMes) {
-        const debitosPorCategoria = {};
-        dadosMes.debitos?.forEach(d => {
-          const categoria = d.descricao.split(' - ')[0].trim();
-          if (!debitosPorCategoria[categoria]) {
-            debitosPorCategoria[categoria] = { total: 0, itens: [] };
-          }
-          debitosPorCategoria[categoria].total += d.valor;
-          debitosPorCategoria[categoria].itens.push(d);
-        });
-
-        const topCategorias = Object.entries(debitosPorCategoria)
-          .sort((a, b) => b[1].total - a[1].total)
-          .slice(0, 10)
-          .map(([cat, dados]) => ({
-            categoria: cat,
-            total: dados.total,
-            quantidade: dados.itens.length
-          }));
-
-        return JSON.stringify({
-          tipoAnalise: "mes_detalhado",
-          mes: mesCap,
-          saldoInicial: dadosMes.initialBalance || 0,
-          saldoFinal: dadosMes.finalBalance || 0,
-          totalCredito: dadosMes.totalCredit || 0,
-          totalDebito: dadosMes.totalDebit || 0,
-          topCategorias,
-          quantidadeTransacoes: {
-            creditos: dadosMes.creditos?.length || 0,
-            debitos: dadosMes.debitos?.length || 0
-          }
-        }, null, 2);
-      }
-    }
-
-    // 4. PERGUNTAS SOBRE COMPARAÇÃO
-    if (perguntaLower.match(/compar|diferença|variação|evolução/)) {
-      const dadosMensais = meses.map(mes => {
-        const mesCap = mes.charAt(0).toUpperCase() + mes.slice(1);
-        const dadosMes = raw?.[mesCap];
-        if (!dadosMes) return null;
-
-        return {
-          mes: mesCap,
-          saldoInicial: dadosMes.initialBalance || 0,
-          saldoFinal: dadosMes.finalBalance || 0,
-          totalCredito: dadosMes.totalCredit || 0,
-          totalDebito: dadosMes.totalDebit || 0
-        };
-      }).filter(Boolean);
-
-      return JSON.stringify({
-        tipoAnalise: "comparacao_mensal",
-        dadosMensais,
-        summary
-      }, null, 2);
-    }
-
-    // 5. PERGUNTAS SOBRE ECONOMIA
-    if (perguntaLower.match(/economia|economizar|reduzir|sugest|insight|melho/)) {
-      const gastosPorEstabelecimento = {};
-      const gastosMensais = [];
-
-      Object.keys(raw || {}).forEach(mes => {
-        const mesData = raw[mes];
-        if (mesData.debitos) {
-          mesData.debitos.forEach(d => {
-            const estabelecimento = d.descricao.split(' - ')[0].trim();
-            if (!gastosPorEstabelecimento[estabelecimento]) {
-              gastosPorEstabelecimento[estabelecimento] = { total: 0, quantidade: 0 };
-            }
-            gastosPorEstabelecimento[estabelecimento].total += d.valor;
-            gastosPorEstabelecimento[estabelecimento].quantidade += 1;
-          });
-        }
-
-        gastosMensais.push({
-          mes,
-          totalDebito: mesData.totalDebit || 0,
-          totalCredito: mesData.totalCredit || 0
-        });
-      });
-
-      const topGastos = Object.entries(gastosPorEstabelecimento)
-        .sort((a, b) => b[1].total - a[1].total)
-        .slice(0, 10)
-        .map(([nome, dados]) => ({
-          estabelecimento: nome,
-          total: dados.total,
-          frequencia: dados.quantidade,
-          mediaGasto: dados.total / dados.quantidade
-        }));
-
-      return JSON.stringify({
-        tipoAnalise: "insights_economia",
-        topGastos,
-        gastosMensais,
-        summary
-      }, null, 2);
-    }
-
-    // 6. FALLBACK: Resumo geral
-    return JSON.stringify({
-      tipoAnalise: "resumo_geral",
-      totaisPorMes: Object.keys(raw || {}).map(mes => ({
-        mes,
-        totalDebito: Number(raw[mes]?.totalDebit) || 0,
-        totalCredito: Number(raw[mes]?.totalCredit) || 0,
-        saldoFinal: Number(raw[mes]?.finalBalance) || 0,
-      })),
-      summary
-    }, null, 2);
-  }
-
-  function montarResumoAnual(somenteMeses) {
-    if (!fullData?.raw) return "";
-    const { raw, investments, tithes } = fullData;
-    const MAX_CHARS = 16000;
-    const n = v => (Number(v) || 0).toFixed(2);
-    const limpa = t => {
-      const desc = String(t || "Sem descrição").replace(/\s+/g, " ")      .trim().slice(0, 100);
-      const categoria = findCategory(desc, memory.aliases);
-      return categoria ? `[${categoria}] ${desc}` : desc;
-    };
-
-    const meses = Object.keys(raw).filter(mes => {
-      if (somenteMeses && !somenteMeses.includes(mes)) return false;
-      const m = raw[mes] || {};
-      return (m.debitos?.length || m.creditos?.length || Number(m.totalDebit) || Number(m.totalCredit));
-    });
-
-    const montar = agrupar => {
-      const partes = ["DADOS FINANCEIROS COMPLETOS (valores em reais; C = receita, D = despesa; [Cartão] = compra no cartão):"];
-      meses.forEach(mes => {
-        const m = raw[mes];
-        partes.push(
-          `\n## ${mes}: receitas ${n(m.totalCredit)}, despesas ${n(m.totalDebit)}, saldo inicial ${n(m.initialBalance)}, saldo final ${n(m.finalBalance)}, dízimo ${n(m.tithe)}`
-        );
-        const itens = [
-          ...(m.creditos || []).map(t => ({ tipo: "C", ...t })),
-          ...(m.debitos || []).map(t => ({ tipo: "D", ...t })),
-        ];
-        if (agrupar) {
-          const grupos = {};
-          itens.forEach(t => {
-            const chave = `${t.tipo} ${limpa(t.descricao)}`;
-            grupos[chave] = grupos[chave] || { total: 0, qtd: 0 };
-            grupos[chave].total += Number(t.valor) || 0;
-            grupos[chave].qtd += 1;
-          });
-          Object.entries(grupos)
-            .sort((a, b) => b[1].total - a[1].total)
-            .forEach(([chave, g]) => partes.push(`${chave} ${n(g.total)}${g.qtd > 1 ? ` (${g.qtd}x)` : ""}`));
-        } else {
-          itens
-            .sort((a, b) => (Number(a.dia) || 0) - (Number(b.dia) || 0))
-            .forEach(t => partes.push(`${t.tipo} ${t.dia ? `dia ${t.dia} ` : ""}${limpa(t.descricao)} ${n(t.valor)}`));
-        }
-      });
-
-      const totais = {};
-      if (memory.aliases.length) {
-        meses.forEach(mes => {
-          [["C", raw[mes].creditos], ["D", raw[mes].debitos]].forEach(([tipo, lista]) => {
-            (lista || []).forEach(t => {
-              const cat = findCategory(t.descricao, memory.aliases);
-              if (!cat) return;
-              totais[`${cat} (${tipo})`] = (totais[`${cat} (${tipo})`] || 0) + (Number(t.valor) || 0);
-            });
-          });
-        });
-        const linhas = Object.entries(totais);
-        if (linhas.length) {
-          partes.push("\n## TOTAIS POR CATEGORIA DO USUÁRIO (C = receita, D = despesa)");
-          linhas.forEach(([cat, total]) => partes.push(`${cat}: ${n(total)}`));
-        }
-      }
-
-      const invs = somenteMeses ? [] : (investments?.items || []);
-      if (invs.length) {
-        partes.push("\n## INVESTIMENTOS");
-        invs.forEach(i => partes.push(`${i.month || ""} ${limpa(i.description)} aplicado ${n(i.credit)} resgatado ${n(i.debit)}`));
-      }
-      if (!somenteMeses && tithes?.length) {
-        partes.push("\n## DÍZIMOS");
-        tithes.forEach(t => partes.push(`${t.month || ""} ${limpa(t.description)} ${n(t.value)}`));
-      }
-      return partes.join("\n");
-    };
-
-    let texto = montar(false);
-    if (texto.length > MAX_CHARS) texto = montar(true);
-    if (texto.length > MAX_CHARS) texto = `${texto.slice(0, MAX_CHARS)}\n[dados truncados por tamanho]`;
-    return texto;
-  }
-
-  const searchIndexRef = useRef({ source: null, index: null });
-  function lancamentosRelevantes(pergunta) {
-    if (!fullData?.raw) return "";
-    if (searchIndexRef.current.source !== fullData.raw || searchIndexRef.current.memory !== memory.aliases) {
-      const docs = [];
-      Object.entries(fullData.raw).forEach(([mes, m]) => {
-        [["C", m?.creditos], ["D", m?.debitos]].forEach(([tipo, lista]) => {
-          (lista || []).forEach(t => {
-            const desc = String(t.descricao || "Sem descrição").replace(/\s+/g, " ").trim().slice(0, 120);
-            const cat = findCategory(desc, memory.aliases);
-            docs.push({
-              text: `${desc} ${cat || ""}`,
-              linha: `${tipo} ${mes}${t.dia ? ` dia ${t.dia}` : ""} ${cat ? `[${cat}] ` : ""}${desc} ${(Number(t.valor) || 0).toFixed(2)}`,
-            });
-          });
-        });
-      });
-      searchIndexRef.current = { source: fullData.raw, memory: memory.aliases, index: buildIndex(docs) };
-    }
-    const achados = search(searchIndexRef.current.index, pergunta, 25);
-    return achados.length ? achados.map(d => d.linha).join("\n") : "";
-  }
-
   const normalizar = t => String(t || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
-  const MESES_PT = ["Janeiro", "Fevereiro", "Março", "Abril", "Maio", "Junho",
+  const MESES_PT = ["Janeiro", "Fevereiro", "Mar\u00e7o", "Abril", "Maio", "Junho",
     "Julho", "Agosto", "Setembro", "Outubro", "Novembro", "Dezembro"];
+  const MESES_KEYS = ["january", "february", "march", "april", "may", "june",
+    "july", "august", "september", "october", "november", "december"];
 
   function mesesCitados(pergunta) {
     const p = normalizar(pergunta);
     return MESES_PT.filter(mes => new RegExp(`\\b${normalizar(mes)}\\b`).test(p));
+  }
+
+  function objectEntries(value) {
+    if (Array.isArray(value)) return value.map((item, index) => [String(index), item]);
+    return Object.entries(value || {});
+  }
+
+  function availableDataYears() {
+    if (!fullData) return [];
+    const roots = ["users", "creditCardData", "creditCardBalances", "investmentsData", "investmentBalances", "tithes"];
+    return [...new Set([
+      ...roots.flatMap(root => Object.keys(fullData[root] || {}).filter(key => /^\d{4}$/.test(key))),
+      ...Object.keys(fullData.users?.salaryPlanning || {}).filter(key => /^\d{4}$/.test(key))
+    ])]
+      .sort((a, b) => Number(a) - Number(b));
+  }
+
+  function getYearData(year) {
+    return fullData?.users?.[String(year)] || {};
+  }
+
+  function getMonthKey(month) {
+    const normalized = normalizar(month);
+    const ptIndex = MESES_PT.findIndex(name => normalizar(name) === normalized);
+    if (ptIndex !== -1) return MESES_KEYS[ptIndex];
+    if (MESES_KEYS.includes(normalized)) return normalized;
+    return MESES_KEYS.find(key => normalized.startsWith(key)) || null;
+  }
+
+  function recordMonth(record, fallback) {
+    const itemMonth = typeof record?.month === "string" ? record.month.split(" ")[0] : "";
+    const key = getMonthKey(itemMonth || fallback);
+    return key ? MESES_PT[MESES_KEYS.indexOf(key)] : null;
+  }
+
+  function montarResumoAnual(somenteMeses, somenteAno) {
+    if (!fullData) return "";
+    const years = availableDataYears().filter(year => !somenteAno || year === String(somenteAno));
+    const lines = ["RESUMO DOS DADOS FINANCEIROS PERSISTIDOS (valores em reais; os registros completos seguem na busca relacionada):"];
+
+    years.forEach(year => {
+      const yearData = getYearData(year);
+      const monthEntries = Object.entries(yearData).filter(([key]) => getMonthKey(key));
+      const selectedMonths = somenteMeses
+        ? monthEntries.filter(([key]) => somenteMeses.includes(MESES_PT[MESES_KEYS.indexOf(getMonthKey(key))]))
+        : monthEntries;
+      lines.push(`\n## ${year}`);
+      selectedMonths.forEach(([monthKey, monthData]) => {
+        const month = MESES_PT[MESES_KEYS.indexOf(getMonthKey(monthKey))];
+        const data = monthData || {};
+        const transactionCount = objectEntries(data.transactions).filter(([, tx]) => tx && typeof tx === "object").length;
+        lines.push(`${month}: I=${data.initialBalance ?? 0}; C=${data.totalCredit ?? 0}; D=${data.totalDebit ?? 0}; F=${data.finalBalance ?? 0}; B=${data.balance ?? 0}; %= ${data.percentage ?? "0.00%"}; dízimo=${data.tithe ?? 0}; cartão=${data.creditCardBalance ?? 0}; investimento=${data.investmentTotal ?? 0}; lançamentos=${transactionCount}.`);
+      });
+
+      const creditCard = objectEntries(fullData.creditCardData?.[year]);
+      const investments = objectEntries(fullData.investmentsData?.[year]);
+      const tithes = objectEntries(fullData.tithes?.[year]);
+      const sum = (items, field) => items.reduce((total, [, item]) => total + (Number(item?.[field]) || 0), 0);
+      const selectedItems = items => somenteMeses
+        ? items.filter(([, item]) => somenteMeses.includes(recordMonth(item, null)))
+        : items;
+      const selectedCreditCard = selectedItems(creditCard);
+      const selectedInvestments = selectedItems(investments);
+      const selectedTithes = selectedItems(tithes);
+      const creditCardBalances = fullData.creditCardBalances?.[year] || {};
+      const investmentBalances = fullData.investmentBalances?.[year] || {};
+      const selectedBalances = balances => somenteMeses
+        ? Object.fromEntries(Object.entries(balances).filter(([id]) => somenteMeses.includes(recordMonth(null, id))))
+        : balances;
+      lines.push(`Cart\u00e3o: ${selectedCreditCard.length} registros, total ${sum(selectedCreditCard, "value").toFixed(2)}; saldos ${JSON.stringify(selectedBalances(creditCardBalances))}.`);
+      lines.push(`Investimentos: ${selectedInvestments.length} registros, aplica\u00e7\u00f5es ${sum(selectedInvestments, "debit").toFixed(2)}, resgates ${sum(selectedInvestments, "credit").toFixed(2)}; saldos ${JSON.stringify(selectedBalances(investmentBalances))}.`);
+      lines.push(`D\u00edzimos: ${selectedTithes.length} registros, total ${sum(selectedTithes, "value").toFixed(2)}.`);
+      if (!somenteMeses) {
+        const salaryPlanning = fullData.users?.salaryPlanning?.[year];
+        if (salaryPlanning) lines.push(`Planejamento salarial: ${JSON.stringify(salaryPlanning.summary || {})}.`);
+      }
+    });
+
+    return lines.join("\n");
+  }
+
+  const searchIndexRef = useRef({ source: null, index: null });
+  function lancamentosRelevantes(pergunta, options = {}) {
+    if (!fullData) return { text: "", complete: false };
+    if (searchIndexRef.current.source !== fullData) {
+      const docs = [];
+      const addRecord = (path, record, year, month) => {
+        if (record === null || record === undefined) return;
+        const serialized = typeof record === "string" ? record : JSON.stringify(record);
+        docs.push({
+          text: `${path} ${serialized}`,
+          linha: `${path}: ${serialized}`,
+          year: String(year || ""),
+          month: month || null
+        });
+      };
+
+      Object.entries(fullData.users || {}).forEach(([year, yearData]) => {
+        if (!/^\d{4}$/.test(year)) {
+          if (year !== "salaryPlanning") addRecord(`users/${year}`, yearData);
+          return;
+        }
+        Object.entries(yearData || {}).forEach(([monthKey, monthData]) => {
+          const month = recordMonth(null, monthKey);
+          if (!month) {
+            addRecord(`users/${year}/${monthKey}`, monthData, year);
+            return;
+          }
+          const { transactions, ...monthFields } = monthData || {};
+          addRecord(`users/${year}/${monthKey}`, monthFields, year, month);
+          objectEntries(transactions).forEach(([id, transaction]) => {
+            addRecord(`Transa\u00e7\u00e3o ${year}/${month}/${id}`, transaction, year, month);
+          });
+        });
+      });
+
+      Object.entries(fullData.users?.salaryPlanning || {}).forEach(([year, plan]) => {
+        addRecord(`Planejamento salarial ${year}`, plan, year);
+      });
+
+      ["creditCardData", "creditCardBalances", "investmentsData", "investmentBalances", "tithes"].forEach(root => {
+        Object.entries(fullData[root] || {}).forEach(([year, yearData]) => {
+          objectEntries(yearData).forEach(([id, record]) => {
+            const month = recordMonth(record, id);
+            addRecord(`${root}/${year}/${id}`, record, year, month);
+          });
+        });
+      });
+
+      searchIndexRef.current = { source: fullData, index: buildIndex(docs) };
+    }
+
+    const { index } = searchIndexRef.current;
+    const matches = search(index, pergunta, 25);
+    const targetMonths = options.months || [];
+    const targetYear = options.year ? String(options.year) : "";
+    const explicitYear = normalizar(pergunta).match(/\b\d{4}\b/)?.[0];
+    if (targetMonths.length && targetYear) {
+      const monthRecords = index.docs.filter(doc => doc.year === targetYear && targetMonths.includes(doc.month));
+      const allMonthLines = monthRecords.map(doc => doc.linha).join("\n");
+      return { text: allMonthLines, complete: allMonthLines.length <= 10000 };
+    }
+    if (explicitYear && /lan[cç]amento|transa[cç][aã]o|compra|registro|listar|lista|todos|todas/.test(normalizar(pergunta))) {
+      const yearLines = index.docs.filter(doc => doc.year === explicitYear).map(doc => doc.linha).join("\n");
+      return { text: yearLines, complete: yearLines.length <= 10000 };
+    }
+
+    const lines = [];
+    let length = 0;
+    for (const doc of matches) {
+      if (length + doc.linha.length + 1 > 10000) break;
+      lines.push(doc.linha);
+      length += doc.linha.length + 1;
+    }
+    return { text: lines.join("\n"), complete: true };
   }
 
   const PALAVRAS_ANALISE = /compar|diferenca|variacao|evolucao|por ?que|como |dica|economiz|reduzir|sugest|categoria|onde|principal|tendencia|previs|vale a pena|devo |posso /;
@@ -589,9 +410,12 @@ export default function AIReports() {
 
   // Perguntas de leitura simples (um número) são respondidas sem a IA.
   function responderDireto(pergunta) {
-    if (!fullData?.raw || pergunta.length > 70) return null;
+    if (!fullData || pergunta.length > 70) return null;
     const p = normalizar(pergunta);
     if (PALAVRAS_ANALISE.test(p)) return null;
+    const targetYear = p.match(/\b\d{4}\b/)?.[0] || String(getYear());
+    const yearData = getYearData(targetYear);
+    if (!Object.keys(yearData).length) return null;
 
     const nomesMeses = new Set(MESES_PT.map(normalizar));
     const tokens = p.replace(/[^a-z0-9\s]/g, " ").split(/\s+/).filter(Boolean);
@@ -611,16 +435,17 @@ export default function AIReports() {
     const meses = mesesCitados(pergunta);
     if (meses.length >= 1 && meses.length <= 3) {
       const linhas = meses.map(mes => {
-        const valor = Number(fullData.raw[mes]?.[metrica.chave]) || 0;
+        const monthKey = MESES_KEYS[MESES_PT.indexOf(mes)];
+        const valor = Number(yearData[monthKey]?.[metrica.chave]) || 0;
         return `${mes}: ${formatCurrency(valor, "BRL")}`;
       });
-      return `${metrica.nome.charAt(0).toUpperCase()}${metrica.nome.slice(1)} (${getYear()}):\n${linhas.join("\n")}`;
+      return `${metrica.nome.charAt(0).toUpperCase()}${metrica.nome.slice(1)} (${targetYear}):\n${linhas.join("\n")}`;
     }
 
     if (meses.length === 0 && /\b(mes|meses)\b/.test(p) && /mais|maior|menos|menor|caro|barato|dispendios/.test(p)
       && ["totalCredit", "totalDebit"].includes(metrica.chave)) {
       const lista = MESES_PT
-        .map(mes => ({ mes, valor: Number(fullData.raw[mes]?.[metrica.chave]) || 0 }))
+        .map((mes, index) => ({ mes, valor: Number(yearData[MESES_KEYS[index]]?.[metrica.chave]) || 0 }))
         .filter(m => m.valor > 0)
         .sort((a, b) => b.valor - a.valor);
       if (!lista.length) return null;
@@ -630,8 +455,8 @@ export default function AIReports() {
     }
 
     if (meses.length === 0 && /\b(ano|anual|total)\b/.test(p) && ["totalCredit", "totalDebit", "tithe"].includes(metrica.chave)) {
-      const total = MESES_PT.reduce((s, mes) => s + (Number(fullData.raw[mes]?.[metrica.chave]) || 0), 0);
-      return `${metrica.nome.charAt(0).toUpperCase()}${metrica.nome.slice(1)} em ${getYear()}: ${formatCurrency(total, "BRL")}.`;
+      const total = MESES_KEYS.reduce((s, monthKey) => s + (Number(yearData[monthKey]?.[metrica.chave]) || 0), 0);
+      return `${metrica.nome.charAt(0).toUpperCase()}${metrica.nome.slice(1)} em ${targetYear}: ${formatCurrency(total, "BRL")}.`;
     }
     return null;
   }
@@ -651,7 +476,10 @@ export default function AIReports() {
   useEffect(() => {
     if (!isModelLoaded || !isDataReady || !fullData || !memoryLoaded) return;
     const year = getYear();
-    if (year) prewarm(prefixoAno(year));
+    if (year) {
+      const prefix = prefixoAno(year);
+      if (prefix.length <= 50000) prewarm(prefix);
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isModelLoaded, isDataReady, fullData, memoryLoaded, memory]);
 
@@ -733,17 +561,32 @@ export default function AIReports() {
     }
 
     const meses = mesesCitados(question);
+    const targetYear = question.match(/\b\d{4}\b/)?.[0] || String(year);
     const ehMensal = meses.length >= 1 && meses.length <= 2 && question.length <= 80 && !PALAVRAS_ANALISE.test(normalizar(question));
     const conversa = blocoConversa();
     let prompt;
     if (ehMensal) {
       // Contexto enxuto: só os meses citados (rápido, sem depender do cache do ano).
       const mem = memoryToPrompt(memory);
-      prompt = `Ano: ${year}\n\n${mem ? `${mem}\n\n` : ""}DADOS FINANCEIROS:\n${montarResumoAnual(meses)}\n\n${conversa}PERGUNTA:\n${question}`;
+      const relevantMonthData = lancamentosRelevantes(question, { year: targetYear, months: meses });
+      if (!relevantMonthData.complete) {
+        setReport("Este período contém mais registros do que cabe em uma análise local. Faça uma pergunta mais específica, por exemplo sobre um mês, descrição ou tipo de lançamento.");
+        return;
+      }
+      prompt = `Ano de foco: ${targetYear}\n\n${mem ? `${mem}\n\n` : ""}DADOS FINANCEIROS:\n${montarResumoAnual(meses, targetYear)}\n\nREGISTROS COMPLETOS DO PERÍODO:\n${relevantMonthData.text}\n\n${conversa}PERGUNTA:\n${question}`;
     } else {
       // Prefixo idêntico ao pré-carregado, para reaproveitar o cache do modelo.
       const relevantes = lancamentosRelevantes(question);
-      prompt = `${prefixoAno(year)}${conversa}PERGUNTA:\n${question}\n\nANÁLISE PRÉ-CALCULADA RELACIONADA À PERGUNTA:\n${criarContextoInteligente(question)}${relevantes ? `\n\nLANÇAMENTOS MAIS RELEVANTES PARA A PERGUNTA (busca por descrição, todos os meses):\n${relevantes}` : ""}`;
+      if (!relevantes.complete) {
+        setReport("Este conjunto contém mais registros do que cabe em uma análise local. Faça uma pergunta mais específica, por exemplo sobre um ano, mês, descrição ou tipo de lançamento.");
+        return;
+      }
+      prompt = `${prefixoAno(year)}${conversa}PERGUNTA:\n${question}${relevantes.text ? `\n\nREGISTROS MAIS RELEVANTES (todos os anos e categorias; campos originais preservados):\n${relevantes.text}` : ""}`;
+    }
+
+    if (prompt.length > 50000) {
+      setReport("Seu histórico financeiro excede o limite de contexto de uma única análise. Faça uma pergunta sobre um ano, mês ou assunto mais específico.");
+      return;
     }
 
     pendingQuestionRef.current = question.trim();

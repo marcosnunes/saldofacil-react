@@ -199,198 +199,33 @@ export function parseCreditCardOFX(ofxData) {
 }
 
 /**
- * fetchAndSaveDataForAI
- * - Busca TODOS os dados do Firebase incluindo finalBalance
- * - Monta objeto completo com raw (mensal) e summary (resumo)
- * - Retorna os dados para uso temporário em memória
+ * Busca os dados financeiros persistidos do usuário para a IA local.
+ * Os nós são mantidos no formato original para não descartar campos dos registros.
  */
-export const fetchAndSaveDataForAI = async (userId, year) => {
-  if (!userId || !year) {
-    console.error("ID do usuário ou ano não fornecido para buscar dados para IA.");
+export const fetchAndSaveDataForAI = async userId => {
+  if (!userId) {
+    console.error("ID do usuário não fornecido para buscar dados para IA.");
     return null;
   }
 
   try {
-    const monthlyData = {};
-    monthsPT.forEach(monthName => {
-      monthlyData[monthName] = { 
-        creditos: [], 
-        debitos: [],
-        initialBalance: 0,
-        finalBalance: 0,
-        totalCredit: 0,
-        totalDebit: 0,
-        tithe: 0
-      };
-    });
-
-    // 1) Buscar dados mensais completos
-    const userYearRef = ref(database, `users/${userId}/${year}`);
-    const userYearSnapshot = await get(userYearRef);
-    const yearData = userYearSnapshot.val() || {};
-
-    Object.keys(yearData).forEach(monthKey => {
-      const monthIndex = monthsLowercase.indexOf(monthKey.toLowerCase());
-      if (monthIndex === -1) return;
-
-      const monthPT = monthsPT[monthIndex];
-      const monthObj = yearData[monthKey] || {};
-
-      // ✅ CAPTURAR TODOS OS CAMPOS SALVOS
-      monthlyData[monthPT].initialBalance = monthObj.initialBalance || 0;
-      monthlyData[monthPT].finalBalance = monthObj.finalBalance || 0; // ⭐ CAMPO PRINCIPAL!
-      monthlyData[monthPT].totalCredit = Number(monthObj.totalCredit) || 0;
-      monthlyData[monthPT].totalDebit = Number(monthObj.totalDebit) || 0;
-      monthlyData[monthPT].tithe = Number(monthObj.tithe) || 0;
-      monthlyData[monthPT].creditCardBalance = Number(monthObj.creditCardBalance) || 0;
-      monthlyData[monthPT].investmentTotal = Number(monthObj.investmentTotal) || 0;
-      monthlyData[monthPT].balance = Number(monthObj.balance) || 0;
-      monthlyData[monthPT].percentage = monthObj.percentage || '0.00%';
-
-      // Transações
-      const transactions = monthObj.transactions
-        ? (Array.isArray(monthObj.transactions) ? monthObj.transactions : Object.values(monthObj.transactions))
-        : [];
-
-      transactions.forEach(tx => {
-        if (!tx) return;
-        const amountCredit = parseFloat(tx.credit) || 0;
-        const amountDebit = parseFloat(tx.debit) || 0;
-        
-        if (amountCredit > 0) {
-          monthlyData[monthPT].creditos.push({
-            descricao: tx.description || '',
-            valor: amountCredit,
-            dia: tx.day || null,
-            isInvestment: !!tx.isInvestment,
-            tithe: tx.tithe || false
-          });
-        }
-        if (amountDebit > 0) {
-          monthlyData[monthPT].debitos.push({
-            descricao: tx.description || '',
-            valor: amountDebit,
-            dia: tx.day || null,
-            isInvestment: !!tx.isInvestment
-          });
-        }
-      });
-    });
-
-    // 2) Cartão de crédito
-    const ccRef = ref(database, `creditCardData/${userId}/${year}`);
-    const ccSnapshot = await get(ccRef);
-    const ccData = ccSnapshot.val() || {};
-    const ccList = Object.values(ccData || {}).map(item => ({
-      month: item.month || '',
-      description: item.description || '',
-      value: Number(item.value) || 0,
-      fitid: item.fitid || item.id || null
-    }));
-
-    // 3) Balances de cartão de crédito
-    const ccBalancesRef = ref(database, `creditCardBalances/${userId}/${year}`);
-    const ccBalancesSnapshot = await get(ccBalancesRef);
-    const ccBalances = ccBalancesSnapshot.val() || {};
-
-    // 4) Investimentos
-    const invRef = ref(database, `investmentsData/${userId}/${year}`);
-    const invSnapshot = await get(invRef);
-    const invData = invSnapshot.val() || {};
-    const invList = Object.keys(invData || {}).map(k => ({ id: k, ...(invData[k] || {}) }));
-
-    // 5) Balances de investimentos
-    const invBalancesRef = ref(database, `investmentBalances/${userId}/${year}`);
-    const invBalancesSnapshot = await get(invBalancesRef);
-    const invBalances = invBalancesSnapshot.val() || {};
-
-    // 6) Dízimos
-    const titheRef = ref(database, `tithes/${userId}/${year}`);
-    const titheSnapshot = await get(titheRef);
-    const titheData = titheSnapshot.val() || {};
-    const tithesList = Object.values(titheData || {}).map(item => ({
-      month: item.month,
-      date: item.date,
-      description: item.description,
-      value: Number(item.value) || 0
-    }));
-
-    // Incorporar credit card items nos débitos mensais
-    ccList.forEach(item => {
-      if (!item.month) return;
-      const monthName = String(item.month).split(' ')[0];
-      if (monthlyData[monthName]) {
-        monthlyData[monthName].debitos.push({
-          descricao: `[Cartão] ${item.description}`,
-          valor: item.value,
-          source: 'creditCard'
-        });
-      }
-    });
-
-    // Summary
-    let totalCredit = 0;
-    let totalDebit = 0;
-    const launchesAgg = {};
-
-    monthsPT.forEach(monthName => {
-      const m = monthlyData[monthName];
-      (m.creditos || []).forEach(c => {
-        totalCredit += Number(c.valor) || 0;
-        const desc = (c.descricao || 'Crédito Diverso').trim();
-        launchesAgg[desc] = (launchesAgg[desc] || 0) + (Number(c.valor) || 0);
-      });
-      (m.debitos || []).forEach(d => {
-        totalDebit += Number(d.valor) || 0;
-        const desc = (d.descricao || 'Débito Diverso').trim();
-        launchesAgg[desc] = (launchesAgg[desc] || 0) - (Number(d.valor) || 0);
-      });
-    });
-
-    const creditCardTotal = ccList.reduce((s, i) => s + (Number(i.value) || 0), 0);
-    const investmentTotal = invList.reduce((s, i) => {
-      const c = Number(i.credit) || 0;
-      const d = Number(i.debit) || 0;
-      return s + (d - c);
-    }, 0);
-
-    const topLaunches = Object.keys(launchesAgg)
-      .map(k => ({ description: k, total: launchesAgg[k] }))
-      .sort((a, b) => Math.abs(b.total) - Math.abs(a.total))
-      .slice(0, 12);
-
-    const summary = {
-      year: Number(year),
-      totals: {
-        totalCredit,
-        totalDebit,
-        creditCardTotal,
-        investmentTotal,
-        netBalance: totalCredit - totalDebit
-      },
-      topLaunches,
-      generatedAt: new Date().toISOString()
-    };
-
-    const payload = {
-      uid: userId,
-      year,
-      raw: monthlyData,
-      creditCard: {
-        items: ccList,
-        balances: ccBalances
-      },
-      investments: {
-        items: invList,
-        balances: invBalances
-      },
-      tithes: tithesList,
-      summary
-    };
-
-    return payload;
-  } catch {
-    console.error("Erro ao buscar os dados para análise.");
+    const sources = [
+      'users',
+      'creditCardData',
+      'creditCardBalances',
+      'investmentsData',
+      'investmentBalances',
+      'tithes'
+    ];
+    const snapshots = await Promise.all(
+      sources.map(source => get(ref(database, `${source}/${userId}`)))
+    );
+    const data = Object.fromEntries(
+      sources.map((source, index) => [source, snapshots[index].val() || {}])
+    );
+    return data;
+  } catch (error) {
+    console.error("Erro ao buscar os dados para análise.", error);
     return null;
   }
 };
