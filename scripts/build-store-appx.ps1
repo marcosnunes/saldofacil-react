@@ -4,7 +4,8 @@ $ErrorActionPreference = 'Stop'
 $env:MS_STORE_IDENTITY_NAME = '9694MarcosNunes.SaldoFcilIA'
 $env:MS_STORE_PUBLISHER = 'CN=73B8D02F-B8A7-4931-B83C-70AFB7116E85'
 $env:MS_STORE_PUBLISHER_DISPLAY_NAME = 'Marcos Nunes'
-$env:MS_STORE_DISPLAY_NAME = 'Saldo Fácil IA'
+# Keep the script ASCII-compatible with Windows PowerShell 5.1.
+$env:MS_STORE_DISPLAY_NAME = 'Saldo F{0}cil IA' -f [char]0x00E1
 
 Write-Host 'Generating Microsoft Store AppX package...' -ForegroundColor Cyan
 npm run desktop:appx
