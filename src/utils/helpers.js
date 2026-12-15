@@ -1,6 +1,8 @@
 import { ref, get } from 'firebase/database';
 import { database } from '../config/firebase';
 
+export { parseOFX } from './parseOFX.js';
+
 /** Meses (PT) e chaves em inglês lowercase usadas nas keys do RTDB */
 export const monthsPT = [
   'Janeiro', 'Fevereiro', 'Março', 'Abril', 'Maio', 'Junho',
@@ -71,44 +73,6 @@ export async function getAvailableYears(userId) {
     console.error('Erro ao buscar os anos disponíveis.');
     return [];
   }
-}
-
-/** Parse de OFX simples para extrair transações (mantido do original) */
-export function parseOFX(ofxData) {
-  const transactions = [];
-  const lines = ofxData.split(/<STMTTRN>/);
-
-  for (let i = 1; i < lines.length; i++) {
-    const transactionData = lines[i];
-    const transaction = {};
-
-    const typeMatch = transactionData.match(/<TRNTYPE>([^<]+)/);
-    const dateMatch = transactionData.match(/<DTPOSTED>(\d{8})/);
-    const amountMatch = transactionData.match(/<TRNAMT>([-\d,.]*)/);
-    const fitidMatch = transactionData.match(/<FITID>([^<]+)/);
-    const memoMatch = transactionData.match(/<MEMO>([^<]+)/);
-
-    if (dateMatch) transaction.date = dateMatch[1].substring(6, 8);
-    if (memoMatch) transaction.description = memoMatch[1].trim();
-    if (fitidMatch) transaction.FITID = fitidMatch[1].trim();
-
-    if (amountMatch) {
-      const amount = parseFloat(amountMatch[1].replace(',', '.'));
-      if (typeMatch && typeMatch[1].toUpperCase() === 'CREDIT') {
-        transaction.credit = Math.abs(amount);
-        transaction.debit = 0;
-      } else {
-        transaction.debit = Math.abs(amount);
-        transaction.credit = 0;
-      }
-    }
-
-    if (transaction.date && transaction.description && (transaction.credit !== undefined || transaction.debit !== undefined)) {
-      transactions.push(transaction);
-    }
-  }
-
-  return transactions;
 }
 
 export function parseCreditCardOFX(ofxData) {

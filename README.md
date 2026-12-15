@@ -259,6 +259,8 @@ Acesse a página **"Perguntando para IA"** e faça qualquer pergunta sobre seus 
 4. **Selecione o arquivo OFX**
 5. **Revise** as transações importadas antes de confirmar
 
+Valores negativos são importados como débitos; valores positivos, como créditos, independentemente do tipo informado no OFX.
+
 ### ✅ Bancos Testados e Funcionando
 
 - ✅ **Nubank** - Funciona perfeitamente
