@@ -96,6 +96,15 @@ export default defineConfig(() => {
             if (id.includes('recharts')) {
               return 'charts';
             }
+            if (id.includes('node_modules/exceljs')) {
+              return 'excel-export';
+            }
+            if (id.includes('node_modules/jspdf')) {
+              return 'jspdf-export';
+            }
+            if (id.includes('node_modules/html2canvas')) {
+              return 'html2canvas-export';
+            }
             if (id.includes('react') || id.includes('react-dom') || id.includes('react-router-dom')) {
               return 'vendor';
             }

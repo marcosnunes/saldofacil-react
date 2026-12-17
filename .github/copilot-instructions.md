@@ -145,7 +145,7 @@ const monthKey = monthsLowercase[monthIndex];  // 'january'
 
 ## Dependencies & Special Features
 
-- **Firebase:** Auth + Realtime Database only (Firestore initialized but unused)
+- **Firebase:** Auth + Realtime Database only (Firestore is not initialized or used)
 - **Local LLM:** AIReports exists only in the Windows desktop build. The MSIX packages the workspace-provided llama.cpp runtime and Llama 3.2 3B Instruct Q4_K_M GGUF, starts `llama-server.exe`, and loads the model at launch through Electron IPC. Prepare resources with `npm run desktop:ai:prepare`; it copies local files only and does not download the model. The web/PWA and Android WebView do not include the AI route or local service access.
 - **Recharts:** Charts visualization (used in Charts.jsx, YearlyReport.jsx)
 - **ExcelJS & jsPDF:** Export transactions to Excel/PDF (utils/export.js)
@@ -183,7 +183,7 @@ Use `formatCurrency(value, 'BRL')` from helpers.js → "R$ 1.234,56"
 3. **Using localStorage for transactions** → Data is in Realtime Database; localStorage only has selectedYear.
 4. **Not handling `selectedYear` in queries** → All month data is scoped by year; pass it to Firebase refs.
 5. **BrowserRouter instead of HashRouter** → Will break Android WebView routing.
-6. **Assuming Firestore is active** → It's initialized but unused; all data is in Realtime Database.
+6. **Assuming Firestore is active** → It is not initialized; all data is in Realtime Database.
 
 ## Content Security Policy (CSP)
 

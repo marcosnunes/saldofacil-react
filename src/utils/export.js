@@ -1,7 +1,3 @@
-import jsPDF from 'jspdf';
-import html2canvas from 'html2canvas';
-import ExcelJS from 'exceljs';
-
 /**
  * Detects if the app is running inside the Android WebView.
  * @returns {boolean} True if running in the Android app.
@@ -42,7 +38,154 @@ export const exportElementAsPDF = async (elementId, fileName, orientation = 'p')
   if (!isAndroidApp()) {
     // Preparar para impressão profissional
     const style = document.createElement('style');
-    style.innerHTML = `
+    style.innerHTML = elementId === 'yearly-report-page' ? `
+      @page {
+        size: A4 landscape;
+        margin: 8mm;
+      }
+
+      @media print {
+        html, body {
+          width: 100%;
+          height: auto !important;
+          min-height: 0 !important;
+          margin: 0;
+          padding: 0;
+          background: white;
+        }
+        .no-print {
+          display: none !important;
+        }
+        #yearly-report-page {
+          width: 100%;
+          margin: 0;
+          padding: 0;
+          background: white;
+          overflow: visible;
+        }
+        #yearly-report-page .container {
+          width: 100%;
+          max-width: none;
+          margin: 0;
+          padding: 0;
+        }
+        #yearly-report-page .yearly-print-page {
+          box-sizing: border-box;
+          min-height: 194mm;
+          display: flex;
+          flex-direction: column;
+          justify-content: safe center;
+        }
+        #yearly-report-page .yearly-print-page-break {
+          page-break-after: always;
+          break-after: page;
+        }
+        #yearly-report-page .chart-pdf-header {
+          padding: 0.6rem 1rem;
+          margin: 0 0 0.5rem;
+          box-shadow: none;
+          page-break-after: avoid;
+          break-after: avoid;
+        }
+        #yearly-report-page .chart-header-content h2 {
+          font-size: 1.2rem;
+        }
+        #yearly-report-page .chart-card {
+          margin: 0 0 0.5rem;
+          padding: 0.6rem;
+          box-shadow: none;
+          transition: none;
+          page-break-inside: avoid;
+          break-inside: avoid;
+          overflow: visible;
+        }
+        #yearly-report-page .yearly-print-page > .chart-card:last-child {
+          margin-bottom: 0;
+        }
+        #yearly-report-page .chart-header {
+          margin-bottom: 0.4rem;
+          padding-bottom: 0.4rem;
+        }
+        #yearly-report-page .chart-title {
+          font-size: 1rem;
+        }
+        #yearly-report-page .chart-subtitle {
+          font-size: 0.8rem;
+        }
+        #yearly-report-page .yearly-chart-box {
+          padding: 0;
+          overflow: visible;
+        }
+        #yearly-report-page .yearly-screen-chart {
+          display: none !important;
+        }
+        #yearly-report-page .yearly-print-chart {
+          display: block !important;
+          overflow: visible;
+        }
+        #yearly-report-page .yearly-print-legend {
+          display: flex;
+          justify-content: center;
+          align-items: center;
+          gap: 1.25rem;
+          margin-top: 0.75rem;
+          color: #525f7f;
+          font-size: 0.85rem;
+          line-height: 1.2;
+        }
+        #yearly-report-page .yearly-print-legend-item {
+          display: inline-flex;
+          align-items: center;
+          gap: 0.4rem;
+          white-space: nowrap;
+        }
+        #yearly-report-page .yearly-print-legend-marker {
+          display: inline-block;
+          width: 16px;
+          height: 0;
+        }
+        #yearly-report-page .yearly-chart-box .recharts-wrapper,
+        #yearly-report-page .yearly-chart-box .recharts-surface {
+          max-width: 100%;
+          overflow: visible !important;
+        }
+        #yearly-report-page .yearly-chart-box svg {
+          max-width: 100%;
+        }
+        #yearly-report-page .yearly-value-grid {
+          grid-template-columns: repeat(4, minmax(0, 1fr));
+          gap: 0.5rem;
+          margin-top: 0.5rem;
+        }
+        #yearly-report-page .yearly-value-item {
+          min-width: 0;
+          padding: 0.6rem;
+          box-shadow: none;
+          page-break-inside: avoid;
+          break-inside: avoid;
+        }
+        #yearly-report-page .yearly-value-header {
+          margin-bottom: 0.4rem;
+          padding-top: 0.2rem;
+        }
+        #yearly-report-page .yearly-value-year {
+          font-size: 1rem;
+        }
+        #yearly-report-page .yearly-value-index {
+          padding: 0.25rem 0.4rem;
+          font-size: 0.65rem;
+        }
+        #yearly-report-page .yearly-value-amount {
+          margin-bottom: 0;
+          font-size: 1.1rem;
+          letter-spacing: 0;
+        }
+        #yearly-report-page .yearly-value-change {
+          padding-top: 0.25rem;
+          font-size: 0.75rem;
+        }
+      }
+    ` : `
       @media print {
         * {
           margin: 0;
@@ -72,6 +215,11 @@ export const exportElementAsPDF = async (elementId, fileName, orientation = 'p')
       }
     `;
     document.head.appendChild(style);
+    if (elementId === 'yearly-report-page') {
+      await new Promise(resolve => {
+        requestAnimationFrame(() => requestAnimationFrame(resolve));
+      });
+    }
     window.print();
     document.head.removeChild(style);
     return;
@@ -97,6 +245,11 @@ export const exportElementAsPDF = async (elementId, fileName, orientation = 'p')
   await new Promise(resolve => setTimeout(resolve, 800));
 
   try {
+    const [{ default: html2canvas }, { default: jsPDF }] = await Promise.all([
+      import('html2canvas'),
+      import('jspdf'),
+    ]);
+
     // Expandir largura temporária para capturar gráficos em largura completa
     const originalWidth = input.style.width;
     const originalMaxWidth = input.style.maxWidth;
@@ -206,6 +359,7 @@ export const exportDataAsExcel = async (data, fileName, sheetName = 'Dados') => 
   }
 
   try {
+    const { default: ExcelJS } = await import('exceljs');
     const workbook = new ExcelJS.Workbook();
     const worksheet = workbook.addWorksheet(sheetName);
 
@@ -246,6 +400,7 @@ export const exportDataAsExcel = async (data, fileName, sheetName = 'Dados') => 
 export const exportYearAsExcel = async (database, userId, selectedYear, monthsLowercase, monthsPT) => {
   try {
     const { ref, get } = await import('firebase/database');
+    const { default: ExcelJS } = await import('exceljs');
     const workbook = new ExcelJS.Workbook();
     let hasData = false;
 
