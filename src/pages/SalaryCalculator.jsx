@@ -398,8 +398,17 @@ export default function SalaryCalculator() {
           <Card>
             <span className="card-title">Planejamento Salarial {selectedYear || ''}</span>
             <p style={{ marginBottom: '1rem', color: 'var(--color-text-secondary, #666)' }}>
-              A projeção abaixo replica a estrutura da planilha anual: reajuste, férias, 13º e descontos.
-              O valor de lançamento usa o recebimento total do mês, incluindo adiantamento de férias quando existir.
+              Estimativa para empregado mensalista com ano completo de trabalho. Férias, médias de horas extras,
+              descontos e datas de pagamento podem variar conforme a folha real. Confira os resultados antes de lançá-los.
+            </p>
+            <p role="status" style={{ marginBottom: '1rem', color: projection.isEstimated ? '#a64b00' : 'var(--color-text-secondary, #666)' }}>
+              {projection.isEstimated
+                ? `Atenção: não há tabela cadastrada para ${selectedYear}; a projeção usa os valores de ${projection.tableYear} e não representa as regras oficiais do ano selecionado.`
+                : `Tabelas de referência: ${projection.tableYear}.`}
+            </p>
+            <p style={{ marginBottom: '1rem', color: 'var(--color-text-secondary, #666)' }}>
+              Sem informar adiantamento anterior, o recebimento inclui uma estimativa do adiantamento de férias no mesmo mês.
+              Caso já tenha recebido antes, informe o valor em Ajustes Mensais; esse pagamento anterior não é lançado automaticamente.
             </p>
             {renderBaseFieldGrid()}
             <div style={{ display: 'flex', gap: '1rem', flexWrap: 'wrap', marginTop: '1.5rem' }}>
@@ -513,6 +522,7 @@ export default function SalaryCalculator() {
                     <th style={{ textAlign: 'left', padding: '0.75rem' }}>H.Extras 100%</th>
                     <th style={{ textAlign: 'left', padding: '0.75rem' }}>VA do mês</th>
                     <th style={{ textAlign: 'left', padding: '0.75rem' }}>Outros descontos</th>
+                    <th style={{ textAlign: 'left', padding: '0.75rem' }}>Adiantamento de férias já recebido</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -582,6 +592,19 @@ export default function SalaryCalculator() {
                             style={{ width: '100%' }}
                             min="0"
                             step="0.01"
+                            placeholder="Padrão"
+                          />
+                        </td>
+                        <td style={{ padding: '0.75rem' }}>
+                          <input
+                            type="number"
+                            aria-label={`Adiantamento de férias já recebido - ${monthsPT[index]}`}
+                            value={override.priorVacationAdvance}
+                            onChange={(event) => updateMonthlyOverride(monthKey, 'priorVacationAdvance', event.target.value)}
+                            style={{ width: '100%' }}
+                            min="0"
+                            step="0.01"
+                            placeholder="Automático"
                           />
                         </td>
                       </tr>
@@ -629,6 +652,9 @@ export default function SalaryCalculator() {
                     <th style={{ textAlign: 'left', padding: '0.75rem' }}>Férias</th>
                     <th style={{ textAlign: 'left', padding: '0.75rem' }}>Salário base</th>
                     <th style={{ textAlign: 'left', padding: '0.75rem' }}>Proventos</th>
+                    <th style={{ textAlign: 'left', padding: '0.75rem' }}>INSS</th>
+                    <th style={{ textAlign: 'left', padding: '0.75rem' }}>IRRF</th>
+                    <th style={{ textAlign: 'left', padding: '0.75rem' }}>FGTS</th>
                     <th style={{ textAlign: 'left', padding: '0.75rem' }}>Descontos</th>
                     <th style={{ textAlign: 'left', padding: '0.75rem' }}>Líquido folha</th>
                     <th style={{ textAlign: 'left', padding: '0.75rem' }}>Recebimento total</th>
@@ -643,6 +669,9 @@ export default function SalaryCalculator() {
                       <td style={{ padding: '0.75rem' }}>{month.vacationDays}</td>
                       <td style={{ padding: '0.75rem' }}>{month.formatted.monthSalary}</td>
                       <td style={{ padding: '0.75rem' }}>{month.formatted.totalProvents}</td>
+                      <td style={{ padding: '0.75rem' }}>{(month.inssSalary + month.inssVacation + month.inssThirteenth).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })}</td>
+                      <td style={{ padding: '0.75rem' }}>{month.irrf.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })}</td>
+                      <td style={{ padding: '0.75rem' }}>{month.formatted.fgts}</td>
                       <td style={{ padding: '0.75rem' }}>{month.formatted.totalDiscounts}</td>
                       <td style={{ padding: '0.75rem' }}>{month.formatted.netPayroll}</td>
                       <td style={{ padding: '0.75rem' }}>{month.formatted.totalReceived}</td>

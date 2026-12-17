@@ -17,7 +17,6 @@ function normalizeTaxTables(source) {
         ...tables,
         inss: Array.isArray(tables.inss) ? tables.inss.map(normalizeBracket) : [],
         irrf: Array.isArray(tables.irrf) ? tables.irrf.map(normalizeBracket) : [],
-        irrfExemptionFloor: Number(tables.irrfExemptionFloor) || 0,
         dependentDeduction: Number(tables.dependentDeduction) || 0
       }
     ])
@@ -49,7 +48,7 @@ function toNumber(value, fallback = 0) {
 }
 
 function roundCurrency(value) {
-  return Math.round((Number(value) || 0) * 100) / 100;
+  return Math.round((Number(value) || 0) * 100 + 1e-8) / 100;
 }
 
 function clamp(value, min, max) {
@@ -62,17 +61,18 @@ function resolveYearTables(year) {
     .sort((a, b) => a - b);
 
   if (supportedYears.includes(year)) {
-    return TAX_TABLES_BY_YEAR[year];
+    return { taxTables: TAX_TABLES_BY_YEAR[year], tableYear: year };
   }
 
   if (year < supportedYears[0]) {
-    return TAX_TABLES_BY_YEAR[supportedYears[0]];
+    return { taxTables: TAX_TABLES_BY_YEAR[supportedYears[0]], tableYear: supportedYears[0] };
   }
 
-  return TAX_TABLES_BY_YEAR[supportedYears[supportedYears.length - 1]];
+  const tableYear = supportedYears.filter((supportedYear) => supportedYear <= year).pop();
+  return { taxTables: TAX_TABLES_BY_YEAR[tableYear], tableYear };
 }
 
-function calculateBracketTax(baseValue, table) {
+export function calculateBracketTax(baseValue, table) {
   const base = toNumber(baseValue);
   if (base <= 0) return 0;
 
@@ -86,13 +86,40 @@ function calculateBracketTax(baseValue, table) {
   return roundCurrency(Math.max(0, (base * lastBracket.rate) - lastBracket.deduction));
 }
 
+export function calculateInss(baseValue, table) {
+  const base = Math.max(0, toNumber(baseValue));
+  let lowerLimit = 0;
+  let contribution = 0;
+  for (const bracket of table) {
+    contribution += Math.max(0, Math.min(base, bracket.limit) - lowerLimit) * bracket.rate;
+    lowerLimit = bracket.limit;
+    if (base <= bracket.limit) break;
+  }
+  return roundCurrency(contribution);
+}
+
+export function calculateIrrf(income, inss, dependents, tables) {
+  const legalDeductions = inss + dependents * tables.dependentDeduction;
+  const base = roundCurrency(Math.max(0, income - Math.max(legalDeductions, tables.simplifiedDeduction)));
+  const tax = calculateBracketTax(base, tables.irrf);
+  const reduction = tables.irrfReduction;
+  let discount = 0;
+  if (income <= reduction.fullLimit) {
+    discount = reduction.fullAmount;
+  } else if (income <= reduction.partialLimit) {
+    discount = Math.max(0, reduction.partialConstant - reduction.partialFactor * income);
+  }
+  return { base, tax: roundCurrency(Math.max(0, tax - roundCurrency(discount))) };
+}
+
 function createMonthOverride(index) {
   return {
     workedHours: '',
     transportDays: String(DEFAULT_TRANSPORT_DAYS[index] || 22),
     extra50Hours: '0',
     extra100Hours: '0',
-    otherDeductions: '0',
+    otherDeductions: '',
+    priorVacationAdvance: '',
     mealAllowanceAmount: ''
   };
 }
@@ -166,6 +193,7 @@ function buildVacationDistribution(periods) {
   }));
 
   for (const rawPeriod of periods) {
+    if (rawPeriod.startMonthIndex === '' || rawPeriod.startMonthIndex == null) continue;
     const monthIndex = Number(rawPeriod.startMonthIndex);
     const startDay = clamp(Math.round(toNumber(rawPeriod.startDay, 1)), 1, 30);
     const totalDays = clamp(Math.round(toNumber(rawPeriod.totalDays, 0)), 0, 90);
@@ -216,7 +244,7 @@ function buildVacationDistribution(periods) {
 export function buildSalaryProjection(config, year) {
   const safeConfig = mergeSalaryConfig(config);
   const numericYear = Number(year);
-  const taxTables = resolveYearTables(numericYear);
+  const { taxTables, tableYear } = resolveYearTables(numericYear);
   const vacationByMonth = buildVacationDistribution(safeConfig.vacationPeriods);
 
   const baseSalary = toNumber(safeConfig.baseSalary);
@@ -242,7 +270,7 @@ export function buildSalaryProjection(config, year) {
     const hourlyRate = monthlyHours > 0 ? monthSalary / monthlyHours : 0;
     const vacationDays = clamp(monthVacation.vacationDays, 0, 30);
     const workedDays = clamp(30 - vacationDays, 0, 30);
-    const derivedWorkedHours = workedDays * hoursPerDay;
+    const derivedWorkedHours = Math.max(0, monthlyHours - vacationDays * hoursPerDay);
     const workedHours = override.workedHours === ''
       ? derivedWorkedHours
       : toNumber(override.workedHours, derivedWorkedHours);
@@ -264,9 +292,12 @@ export function buildSalaryProjection(config, year) {
     const vacationExtraAmount = roundCurrency(vacationExtraHours * hourlyRate);
     const abonoExtraAmount = roundCurrency(abonoExtraHours * hourlyRate);
 
-    const thirteenthAmount = firstThirteenthMonth === monthIndex || secondThirteenthMonth === monthIndex
-      ? roundCurrency(regularSalary / 2)
-      : 0;
+    const firstThirteenthSalary = firstThirteenthMonth >= raiseMonthIndex ? adjustedSalary : baseSalary;
+    const firstThirteenthAmount = roundCurrency(firstThirteenthSalary / 2);
+    const thirteenthAmount = roundCurrency(
+      (firstThirteenthMonth === monthIndex ? firstThirteenthAmount : 0) +
+      (secondThirteenthMonth === monthIndex ? Math.max(0, monthSalary - firstThirteenthAmount) : 0)
+    );
 
     const totalProvents = roundCurrency(
       regularSalary +
@@ -281,22 +312,23 @@ export function buildSalaryProjection(config, year) {
       thirteenthAmount
     );
 
-    const inssSalaryBase = roundCurrency(regularSalary);
+    const inssSalaryBase = roundCurrency(regularSalary + extra50Amount + extra100Amount);
     const inssVacationBase = roundCurrency(vacationAmount + vacationThird + vacationExtraAmount);
-    const inssThirteenthBase = roundCurrency(thirteenthAmount);
-    const inssSalary = calculateBracketTax(inssSalaryBase, taxTables.inss);
-    const inssVacation = calculateBracketTax(inssVacationBase, taxTables.inss);
-    const inssThirteenth = calculateBracketTax(inssThirteenthBase, taxTables.inss);
+    const inssSalary = calculateInss(inssSalaryBase, taxTables.inss);
+    const inssVacation = roundCurrency(calculateInss(inssSalaryBase + inssVacationBase, taxTables.inss) - inssSalary);
+    const inssThirteenth = secondThirteenthMonth === monthIndex
+      ? calculateInss(monthSalary, taxTables.inss)
+      : 0;
 
     const irrfComponents = roundCurrency(
-      regularSalary + vacationAmount + vacationThird + vacationExtraAmount
+      regularSalary + extra50Amount + extra100Amount + vacationAmount + vacationThird + vacationExtraAmount + abonoThird
     );
-    const irrfDeductions = roundCurrency(dependents * taxTables.dependentDeduction);
-    const irrfBase = Math.max(0, roundCurrency(irrfComponents - irrfDeductions));
-    const irrfExemptionFloor = numericYear >= 2026 ? 5000 : taxTables.irrfExemptionFloor;
-    const irrf = irrfBase < irrfExemptionFloor
-      ? 0
-      : calculateBracketTax(irrfBase, taxTables.irrf);
+    const regularIrrf = calculateIrrf(irrfComponents, inssSalary + inssVacation, dependents, taxTables);
+    const irrfBase = regularIrrf.base;
+    const irrfThirteenth = secondThirteenthMonth === monthIndex
+      ? calculateIrrf(monthSalary, inssThirteenth, dependents, taxTables).tax
+      : 0;
+    const irrf = roundCurrency(regularIrrf.tax + irrfThirteenth);
 
     const mealAllowanceAmount = toNumber(
       override.mealAllowanceAmount,
@@ -309,11 +341,15 @@ export function buildSalaryProjection(config, year) {
     );
     const otherDeductions = roundCurrency(toNumber(override.otherDeductions, otherDefault));
 
-    const vacationAdvance = vacationDays > 0 || abonoDays > 0
+    const estimatedVacationAdvance = vacationDays > 0 || abonoDays > 0
       ? roundCurrency(
         vacationAmount + vacationThird + abonoAmount + abonoThird + vacationExtraAmount + abonoExtraAmount - inssVacation
       )
       : 0;
+    const hasPriorAdvance = override.priorVacationAdvance !== '' && override.priorVacationAdvance != null;
+    const vacationAdvance = hasPriorAdvance
+      ? roundCurrency(toNumber(override.priorVacationAdvance))
+      : estimatedVacationAdvance;
 
     const totalDiscounts = roundCurrency(
       inssSalary +
@@ -326,8 +362,8 @@ export function buildSalaryProjection(config, year) {
       vacationAdvance
     );
     const netPayroll = roundCurrency(totalProvents - totalDiscounts);
-    const totalReceived = roundCurrency(netPayroll + vacationAdvance);
-    const fgts = roundCurrency((regularSalary + vacationAmount + vacationThird + vacationExtraAmount) * 0.08);
+    const totalReceived = roundCurrency(netPayroll + (hasPriorAdvance ? 0 : vacationAdvance));
+    const fgts = roundCurrency((regularSalary + extra50Amount + extra100Amount + vacationAmount + vacationThird + vacationExtraAmount + thirteenthAmount) * taxTables.fgtsRate);
 
     return {
       monthIndex,
@@ -358,6 +394,7 @@ export function buildSalaryProjection(config, year) {
       inssSalary,
       inssVacation,
       inssThirteenth,
+      irrfThirteenth,
       irrfBase,
       irrf,
       mealDiscount,
@@ -413,7 +450,9 @@ export function buildSalaryProjection(config, year) {
         totalVacation: formatCurrency(summary.totalVacation)
       }
     },
-    taxTables
+    taxTables,
+    tableYear,
+    isEstimated: tableYear !== numericYear
   };
 }
 

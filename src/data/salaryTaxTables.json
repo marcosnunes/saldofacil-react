@@ -1,108 +1,27 @@
 {
   "2026": {
     "inss": [
-      {
-        "limit": 1621.00,
-        "rate": 0.075,
-        "deduction": 0
-      },
-      {
-        "limit": 2902.84,
-        "rate": 0.09,
-        "deduction": 24.32
-      },
-      {
-        "limit": 4354.27,
-        "rate": 0.12,
-        "deduction": 111.4
-      },
-      {
-        "limit": 8475.55,
-        "rate": 0.14,
-        "deduction": 198.50
-      }
+      { "limit": 1621, "rate": 0.075 },
+      { "limit": 2902.84, "rate": 0.09 },
+      { "limit": 4354.27, "rate": 0.12 },
+      { "limit": 8475.55, "rate": 0.14 }
     ],
     "irrf": [
-      {
-        "limit": 2428,
-        "rate": 0.075,
-        "deduction": 182.16
-      },
-      {
-        "limit": 2826.65,
-        "rate": 0.15,
-        "deduction": 394.16
-      },
-      {
-        "limit": 3751.05,
-        "rate": 0.225,
-        "deduction": 675.49
-      },
-      {
-        "limit": 4664.68,
-        "rate": 0.275,
-        "deduction": 908.73
-      },
-      {
-        "limit": null,
-        "rate": 0.275,
-        "deduction": 908.73
-      }
+      { "limit": 2428.80, "rate": 0, "deduction": 0 },
+      { "limit": 2826.65, "rate": 0.075, "deduction": 182.16 },
+      { "limit": 3751.05, "rate": 0.15, "deduction": 394.16 },
+      { "limit": 4664.68, "rate": 0.225, "deduction": 675.49 },
+      { "limit": null, "rate": 0.275, "deduction": 908.73 }
     ],
-    "irrfExemptionFloor": 0,
-    "dependentDeduction": 189.59
-  },
-  "2027": {
-    "inss": [
-      {
-        "limit": 1621.00,
-        "rate": 0.075,
-        "deduction": 0
-      },
-      {
-        "limit": 2902.84,
-        "rate": 0.09,
-        "deduction": 24.32
-      },
-      {
-        "limit": 4354.27,
-        "rate": 0.12,
-        "deduction": 111.4
-      },
-      {
-        "limit": 8475.55,
-        "rate": 0.14,
-        "deduction": 198.50
-      }
-    ],
-    "irrf": [
-      {
-        "limit": 2428,
-        "rate": 0.075,
-        "deduction": 182.16
-      },
-      {
-        "limit": 2826.65,
-        "rate": 0.15,
-        "deduction": 394.16
-      },
-      {
-        "limit": 3751.05,
-        "rate": 0.225,
-        "deduction": 675.49
-      },
-      {
-        "limit": 4664.68,
-        "rate": 0.275,
-        "deduction": 908.73
-      },
-      {
-        "limit": null,
-        "rate": 0.275,
-        "deduction": 908.73
-      }
-    ],
-    "irrfExemptionFloor": 2428,
-    "dependentDeduction": 189.59
+    "dependentDeduction": 189.59,
+    "simplifiedDeduction": 607.20,
+    "irrfReduction": {
+      "fullLimit": 5000,
+      "fullAmount": 312.89,
+      "partialLimit": 7350,
+      "partialConstant": 978.62,
+      "partialFactor": 0.133145
+    },
+    "fgtsRate": 0.08
   }
 }

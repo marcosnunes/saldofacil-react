@@ -705,8 +705,12 @@ useEffect(() => {
 ### 💼 Calculadora de Salário
 
 - Calcula salário líquido a partir do bruto
-- Simula descontos automáticos (INSS, IR)
-- Tabelas atualizadas periodicamente
+- Simula INSS progressivo, IRRF com desconto simplificado ou deduções legais e redução mensal, além do FGTS.
+- As tabelas são locais; quando não houver tabela para o ano selecionado, a tela identifica o ano usado e avisa que a projeção é estimada.
+- Para atualizar, confira as fontes oficiais e acrescente o ano em `src/data/salaryTaxTables.json`, incluindo faixas progressivas, dedução por dependente, desconto simplificado, redução do IRRF e alíquota do FGTS. Mantenha os anos anteriores para consultas históricas. Confira também eventuais mudanças nas regras de cálculo antes de publicar uma atualização.
+- No JSON, use limites superiores em reais e alíquotas decimais: a última faixa do INSS deve terminar no teto de contribuição; a última faixa do IRRF usa limite `null`. Os parâmetros cadastrados são de 2026; 2027 utiliza-os somente como estimativa até a publicação e conferência das novas tabelas.
+- Fontes: [INSS](https://www.gov.br/inss/pt-br/direitos-e-deveres/inscricao-e-contribuicao/tabela-de-contribuicao-mensal), [Receita Federal](https://www.gov.br/receitafederal/pt-br/assuntos/meu-imposto-de-renda/tabelas) e [FGTS](https://www.gov.br/trabalho-e-emprego/pt-br/servicos/empregador/fgtsdigital). Não foi identificada uma API oficial consolidada para atualizar essas tabelas com segurança; a atualização é manual.
+- A simulação considera empregado mensalista com ano completo de trabalho, sem outros vínculos ou deduções além dos campos disponíveis. Férias, pagamento antecipado, 13º proporcional e médias variáveis dependem da folha real. O valor já recebido de férias pode ser informado nos ajustes mensais; o pagamento anterior não é lançado automaticamente.
 - Ferramenta auxiliar para planejamento
 
 ---
