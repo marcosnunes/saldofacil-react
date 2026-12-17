@@ -98,3 +98,103 @@ test('férias não cadastradas não começam em janeiro e adiantamento anterior 
     salary.buildSalaryProjection(config, 2026).taxTables.inss
   ));
 });
+
+test('salários são pagos no mês seguinte e 13º líquido em novembro e dezembro', () => {
+  const config = salary.createDefaultSalaryConfig();
+  const projection = salary.buildSalaryProjection(config, 2027);
+  const payments = salary.buildSalaryPayments(config, 2027, projection);
+  const find = (suffix) => payments.find((payment) => payment.id.endsWith(suffix));
+  assert.deepEqual([find('salary-january').year, find('salary-january').monthKey, find('salary-january').day], [2027, 'february', '5']);
+  assert.deepEqual([find('salary-december').year, find('salary-december').monthKey, find('salary-december').day], [2028, 'january', '5']);
+  const november = find('thirteenth-november');
+  const december = find('thirteenth-december');
+  assert.deepEqual([november.monthKey, november.day, november.credit], ['november', '30', projection.months[10].thirteenthAmount]);
+  assert.equal(december.day, '30');
+  assert.equal(december.credit, Math.round((projection.months[11].thirteenthAmount - projection.months[11].inssThirteenth - projection.months[11].irrfThirteenth) * 100) / 100);
+  assert.equal(find('salary-december').credit, Math.round((projection.months[11].netPayroll - december.credit) * 100) / 100);
+});
+
+test('férias são pagas três dias antes e períodos abrangendo meses geram um único pagamento', () => {
+  const config = salary.createDefaultSalaryConfig();
+  config.vacationPeriods = [
+    { ...salary.createEmptyVacationPeriod(), id: 'a', startMonthIndex: '0', startDay: '2', totalDays: '14' },
+    { ...salary.createEmptyVacationPeriod(), id: 'b', startMonthIndex: '5', startDay: '25', totalDays: '14' }
+  ];
+  const projection = salary.buildSalaryProjection(config, 2027);
+  const payments = salary.buildSalaryPayments(config, 2027, projection);
+  const january = payments.find((payment) => payment.id.endsWith('vacation-a'));
+  const june = payments.find((payment) => payment.id.endsWith('vacation-b'));
+  assert.deepEqual([january.year, january.monthKey, january.day], [2026, 'december', '30']);
+  assert.deepEqual([june.year, june.monthKey, june.day], [2027, 'june', '22']);
+  assert.equal(june.credit, Math.round((projection.months[5].vacationAdvance + projection.months[6].vacationAdvance) * 100) / 100);
+  assert.equal(payments.filter((payment) => payment.description === 'Férias').length, 2);
+  config.monthlyOverrides.january.priorVacationAdvance = '1000';
+  const revised = salary.buildSalaryPayments(config, 2027, salary.buildSalaryProjection(config, 2027));
+  assert.equal(revised.some((payment) => payment.id.endsWith('vacation-a')), false);
+});
+
+test('reaplicação remove apenas lançamentos da projeção de origem, inclusive os antigos', () => {
+  const config = salary.createDefaultSalaryConfig();
+  const projection = salary.buildSalaryProjection(config, 2027);
+  const payments = salary.buildSalaryPayments(config, 2027, projection);
+  const existing = { transactions: [
+    { id: 'salary-2027-february', isSalaryProjection: true, credit: 1 },
+    { id: 'other', credit: 12 },
+    { id: 'another-year', isSalaryProjection: true, salaryProjectionYear: 2026, credit: 20 }
+  ] };
+  const first = salary.mergeSalaryPayments(existing, payments, 2027, 2027, 'february');
+  const second = salary.mergeSalaryPayments({ transactions: first }, payments, 2027, 2027, 'february');
+  assert.deepEqual(first, second);
+  assert.deepEqual(first.map((item) => item.id).sort(), ['another-year', 'other', 'salary-projection-2027-salary-january']);
+  assert.equal(first.find((item) => item.id === 'salary-projection-2027-salary-january').credit, projection.months[0].netPayroll);
+});
+
+test('datas inválidas e férias terminando no ano seguinte impedem lançamentos', () => {
+  const config = salary.createDefaultSalaryConfig();
+  config.vacationPeriods = [{ ...salary.createEmptyVacationPeriod(), startMonthIndex: '1', startDay: '30', totalDays: '2' }];
+  assert.throws(() => salary.buildSalaryPayments(config, 2027, salary.buildSalaryProjection(config, 2027)), /data válida/);
+  Object.assign(config.vacationPeriods[0], { startMonthIndex: '11', startDay: '30', totalDays: '5' });
+  assert.throws(() => salary.buildSalaryPayments(config, 2027, salary.buildSalaryProjection(config, 2027)), /ano seguinte/);
+});
+
+test('dia de salário inexistente usa o último dia, inclusive em ano bissexto', () => {
+  const config = salary.createDefaultSalaryConfig();
+  config.launchDay = '31';
+  for (const [year, lastDay] of [[2027, '28'], [2028, '29']]) {
+    const payments = salary.buildSalaryPayments(config, year, salary.buildSalaryProjection(config, year));
+    assert.equal(payments.find((payment) => payment.id.endsWith('salary-january')).day, lastDay);
+  }
+});
+
+test('pagamentos de férias distintos preservam o total, inclusive com abono', () => {
+  const config = salary.createDefaultSalaryConfig();
+  config.vacationPeriods = [
+    { ...salary.createEmptyVacationPeriod(), id: 'a', startMonthIndex: '6', startDay: '1', totalDays: '5', abonoDays: '10' },
+    { ...salary.createEmptyVacationPeriod(), id: 'b', startMonthIndex: '6', startDay: '20', totalDays: '5' }
+  ];
+  const projection = salary.buildSalaryProjection(config, 2027);
+  const payments = salary.buildSalaryPayments(config, 2027, projection);
+  const first = payments.find((payment) => payment.id.endsWith('vacation-a'));
+  const second = payments.find((payment) => payment.id.endsWith('vacation-b'));
+  assert.ok(first.credit > second.credit);
+  assert.equal(Math.round((first.credit + second.credit) * 100) / 100, projection.months[6].vacationAdvance);
+});
+
+test('atualiza saldos posteriores sem excluir outras transações ou projeções', () => {
+  const config = salary.createDefaultSalaryConfig();
+  const projection = salary.buildSalaryProjection(config, 2027);
+  const payments = salary.buildSalaryPayments(config, 2027, projection);
+  const yearData = {
+    january: { initialBalance: '100.00', finalBalance: '150.00', transactions: [{ id: 'existing', credit: 50 }] },
+    february: { initialBalance: '150.00', finalBalance: '140.00', transactions: [{ id: 'expense', debit: 10 }] },
+    march: { initialBalance: '140.00', transactions: [{ id: 'other-year', salaryProjectionYear: 2026, isSalaryProjection: true, credit: 20 }] }
+  };
+  const updates = salary.prepareSalaryYearUpdates(yearData, payments, 2027, 2027);
+  assert.equal(updates.january, undefined);
+  assert.equal(updates.february.initialBalance, '150.00');
+  assert.ok(updates.february.transactions.some((item) => item.id === 'expense'));
+  assert.equal(updates.march.initialBalance, updates.february.finalBalance);
+  assert.ok(updates.march.transactions.some((item) => item.id === 'other-year'));
+  const nextData = { ...yearData, ...updates };
+  assert.deepEqual(salary.prepareSalaryYearUpdates(nextData, payments, 2027, 2027), {});
+});

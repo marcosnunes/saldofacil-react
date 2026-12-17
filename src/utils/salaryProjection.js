@@ -183,7 +183,7 @@ export function mergeSalaryConfig(savedConfig = {}) {
   };
 }
 
-function buildVacationDistribution(periods) {
+function buildVacationDistribution(periods, year) {
   const distribution = monthsLowercase.map(() => ({
     vacationDays: 0,
     abonoDays: 0,
@@ -195,10 +195,11 @@ function buildVacationDistribution(periods) {
   for (const rawPeriod of periods) {
     if (rawPeriod.startMonthIndex === '' || rawPeriod.startMonthIndex == null) continue;
     const monthIndex = Number(rawPeriod.startMonthIndex);
-    const startDay = clamp(Math.round(toNumber(rawPeriod.startDay, 1)), 1, 30);
+    const startDay = Math.round(toNumber(rawPeriod.startDay, 1));
     const totalDays = clamp(Math.round(toNumber(rawPeriod.totalDays, 0)), 0, 90);
 
-    if (!Number.isInteger(monthIndex) || monthIndex < 0 || monthIndex > 11 || totalDays <= 0) {
+    if (!Number.isInteger(monthIndex) || monthIndex < 0 || monthIndex > 11 || startDay < 1 ||
+        startDay > new Date(Date.UTC(year, monthIndex + 1, 0)).getUTCDate() || totalDays <= 0) {
       continue;
     }
 
@@ -217,13 +218,16 @@ function buildVacationDistribution(periods) {
     let currentStartDay = startDay;
 
     while (remainingDays > 0 && currentMonthIndex < 12) {
-      const availableDays = 30 - currentStartDay + 1;
+      const availableDays = new Date(Date.UTC(year, currentMonthIndex + 1, 0)).getUTCDate() - currentStartDay + 1;
       const allocatedDays = Math.min(remainingDays, availableDays);
       distribution[currentMonthIndex].vacationDays += allocatedDays;
       distribution[currentMonthIndex].periods.push({
         id: period.id,
         allocatedDays,
-        startsHere: currentMonthIndex === monthIndex
+        startsHere: currentMonthIndex === monthIndex,
+        abonoDays: currentMonthIndex === monthIndex ? period.abonoDays : 0,
+        vacationExtraHours: currentMonthIndex === monthIndex ? period.averageVacationExtraHours : 0,
+        abonoExtraHours: currentMonthIndex === monthIndex ? period.averageAbonoExtraHours : 0
       });
 
       if (currentMonthIndex === monthIndex) {
@@ -245,7 +249,7 @@ export function buildSalaryProjection(config, year) {
   const safeConfig = mergeSalaryConfig(config);
   const numericYear = Number(year);
   const { taxTables, tableYear } = resolveYearTables(numericYear);
-  const vacationByMonth = buildVacationDistribution(safeConfig.vacationPeriods);
+  const vacationByMonth = buildVacationDistribution(safeConfig.vacationPeriods, numericYear);
 
   const baseSalary = toNumber(safeConfig.baseSalary);
   const monthlyHours = toNumber(safeConfig.monthlyHours, 220);
@@ -395,6 +399,8 @@ export function buildSalaryProjection(config, year) {
       inssVacation,
       inssThirteenth,
       irrfThirteenth,
+      vacationParts: monthVacation.periods,
+      hasPriorAdvance,
       irrfBase,
       irrf,
       mealDiscount,
@@ -454,6 +460,134 @@ export function buildSalaryProjection(config, year) {
     tableYear,
     isEstimated: tableYear !== numericYear
   };
+}
+
+export function buildSalaryPayments(config, year, projection) {
+  const launchDay = Number(config.launchDay);
+  if (!Number.isInteger(launchDay) || launchDay < 1 || launchDay > 31) {
+    throw new Error('Informe um dia de lançamento válido entre 1 e 31.');
+  }
+  const payments = [];
+  const vacationPayments = new Map();
+  for (const period of config.vacationPeriods) {
+    const days = Number(period.totalDays);
+    if (period.totalDays === '' || days === 0) continue;
+    if (period.startMonthIndex === '' || period.startMonthIndex == null) {
+      throw new Error('Selecione o mês de início de cada período de férias.');
+    }
+    const month = Number(period.startMonthIndex);
+    const day = Number(period.startDay);
+    if (!Number.isInteger(month) || month < 0 || month > 11 || !Number.isInteger(day) ||
+        day < 1 || day > new Date(Date.UTC(year, month + 1, 0)).getUTCDate() ||
+        !Number.isInteger(days) || days < 1 || days > 90) {
+      throw new Error('Informe uma data válida e de 1 a 90 dias para cada período de férias.');
+    }
+    const end = new Date(Date.UTC(year, month, day + days - 1));
+    if (end.getUTCFullYear() !== year) {
+      throw new Error('Férias que terminam no ano seguinte ainda não podem ser lançadas automaticamente. Ajuste o período antes de continuar.');
+    }
+    const date = new Date(Date.UTC(year, month, day - 3));
+    vacationPayments.set(period.id, { date, amount: 0 });
+  }
+
+  for (const month of projection.months) {
+    const salaryDate = new Date(Date.UTC(year, month.monthIndex + 1, 1));
+    salaryDate.setUTCDate(Math.min(launchDay, new Date(Date.UTC(salaryDate.getUTCFullYear(), salaryDate.getUTCMonth() + 1, 0)).getUTCDate()));
+    const thirteenthNet = roundCurrency(month.thirteenthAmount - month.inssThirteenth - month.irrfThirteenth);
+    const salaryAmount = roundCurrency(month.netPayroll - thirteenthNet);
+    if (salaryAmount > 0) {
+      payments.push({ id: `salary-projection-${year}-salary-${month.monthKey}`, description: 'Salário', amount: salaryAmount, date: salaryDate });
+    } else if (salaryAmount < 0) {
+      throw new Error(`O salário líquido de ${month.monthLabel} é negativo; ajuste os valores antes de lançar.`);
+    }
+    if (thirteenthNet > 0) {
+      const lastDay = new Date(Date.UTC(year, month.monthIndex + 1, 0)).getUTCDate();
+      payments.push({ id: `salary-projection-${year}-thirteenth-${month.monthKey}`, description: '13º salário', amount: thirteenthNet, date: new Date(Date.UTC(year, month.monthIndex, Math.min(30, lastDay))) });
+    } else if (thirteenthNet < 0) {
+      throw new Error(`O 13º líquido de ${month.monthLabel} é negativo; ajuste os valores antes de lançar.`);
+    }
+    if (month.hasPriorAdvance || month.vacationAdvance <= 0 || month.vacationParts.length === 0) continue;
+    let remaining = month.vacationAdvance;
+    const weights = month.vacationParts.map((part) => {
+      return (part.allocatedDays + part.abonoDays) * toNumber(config.hoursPerDay) * 4 / 3
+        + part.vacationExtraHours + part.abonoExtraHours;
+    });
+    const totalWeight = weights.reduce((sum, weight) => sum + weight, 0);
+    month.vacationParts.forEach((part, index) => {
+      const amount = index === month.vacationParts.length - 1
+        ? remaining : Math.min(remaining, roundCurrency(month.vacationAdvance * weights[index] / totalWeight));
+      remaining = roundCurrency(remaining - amount);
+      const payment = vacationPayments.get(part.id);
+      if (payment) payment.amount = roundCurrency(payment.amount + amount);
+    });
+  }
+  for (const [id, payment] of vacationPayments) {
+    if (payment.amount > 0) {
+      payments.push({ id: `salary-projection-${year}-vacation-${id}`, description: 'Férias', ...payment });
+    }
+  }
+  return payments.map(({ id, description, amount, date }) => ({
+    id,
+    description,
+    credit: amount,
+    debit: 0,
+    day: String(date.getUTCDate()),
+    year: date.getUTCFullYear(),
+    monthKey: monthsLowercase[date.getUTCMonth()],
+    tithe: false,
+    dayBalance: 0,
+    isSalaryProjection: true,
+    salaryProjectionYear: year
+  }));
+}
+
+export function mergeSalaryPayments(monthData, payments, sourceYear, year, monthKey) {
+  const legacyId = `salary-${sourceYear}-${monthKey}`;
+  const transactions = Object.values(monthData.transactions || {}).filter((transaction) =>
+    !(transaction.isSalaryProjection && (
+      Number(transaction.salaryProjectionYear) === sourceYear ||
+      (year === sourceYear && transaction.id === legacyId)
+    ))
+  );
+  const additions = payments.filter((payment) => payment.year === year && payment.monthKey === monthKey)
+    .map((payment) => {
+      const transaction = { ...payment };
+      delete transaction.year;
+      delete transaction.monthKey;
+      return transaction;
+    });
+  return sortTransactionsByDay([...transactions, ...additions]);
+}
+
+export function prepareSalaryYearUpdates(yearData, payments, sourceYear, year) {
+  const nextTransactions = monthsLowercase.map((monthKey) => mergeSalaryPayments(
+    yearData[monthKey] || {}, payments, sourceYear, year, monthKey
+  ));
+  const changed = monthsLowercase.map((monthKey, index) =>
+    JSON.stringify(Object.values(yearData[monthKey]?.transactions || {})) !== JSON.stringify(nextTransactions[index])
+  );
+  const firstChanged = changed.indexOf(true);
+  if (firstChanged === -1) return {};
+  const lastExisting = monthsLowercase.reduce((last, monthKey, index) =>
+    yearData[monthKey] || nextTransactions[index].length ? index : last, firstChanged);
+  let previousFinalBalance = firstChanged > 0
+    ? Number(yearData[monthsLowercase[firstChanged - 1]]?.finalBalance)
+    : NaN;
+  const updates = {};
+  for (let monthIndex = firstChanged; monthIndex <= lastExisting; monthIndex += 1) {
+    const monthKey = monthsLowercase[monthIndex];
+    const monthData = yearData[monthKey] || {};
+    const normalized = recalculateMonthData({
+      ...monthData,
+      initialBalance: monthIndex > 0 && Number.isFinite(previousFinalBalance)
+        ? previousFinalBalance.toFixed(2)
+        : (monthData.initialBalance ?? '0.00'),
+      transactions: nextTransactions[monthIndex]
+    });
+    updates[monthKey] = normalized;
+    previousFinalBalance = Number(normalized.finalBalance);
+  }
+  return updates;
 }
 
 export function sortTransactionsByDay(transactions = []) {

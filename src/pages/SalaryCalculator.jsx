@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { get, ref, set } from 'firebase/database';
+import { get, ref, set, update } from 'firebase/database';
 import { Navigation, Card, InputField, SelectField } from '../components';
 import { database } from '../config/firebase';
 import { useAuth } from '../contexts/AuthContext';
@@ -8,11 +8,11 @@ import { useYear } from '../contexts/YearContext';
 import { monthsLowercase, monthsPT } from '../utils/helpers';
 import {
   buildSalaryProjection,
+  buildSalaryPayments,
   createDefaultSalaryConfig,
   createEmptyVacationPeriod,
   mergeSalaryConfig,
-  recalculateMonthData,
-  sortTransactionsByDay
+  prepareSalaryYearUpdates
 } from '../utils/salaryProjection';
 
 export default function SalaryCalculator() {
@@ -77,6 +77,13 @@ export default function SalaryCalculator() {
   }, [selectedYear, user]);
 
   const projection = buildSalaryProjection(config, Number(selectedYear || new Date().getFullYear()));
+  let scheduledPayments = [];
+  let scheduleError = '';
+  try {
+    scheduledPayments = buildSalaryPayments(config, Number(selectedYear || new Date().getFullYear()), projection);
+  } catch (error) {
+    scheduleError = error.message;
+  }
 
   const updateField = (field, value) => {
     setConfig((current) => ({
@@ -123,33 +130,31 @@ export default function SalaryCalculator() {
     }));
   };
 
-  const persistPlanning = async (extra = {}) => {
-    if (!user || !selectedYear) {
-      return;
-    }
+  const planningData = (extra = {}) => ({
+    config,
+    summary: {
+      totalNetPayroll: projection.summary.totalNetPayroll,
+      totalReceived: projection.summary.totalReceived,
+      totalFgts: projection.summary.totalFgts,
+      totalThirteenth: projection.summary.totalThirteenth,
+      totalVacation: projection.summary.totalVacation
+    },
+    months: projection.months.map((month) => ({
+      monthKey: month.monthKey,
+      monthLabel: month.monthLabel,
+      workedDays: month.workedDays,
+      vacationDays: month.vacationDays,
+      netPayroll: month.netPayroll,
+      totalReceived: month.totalReceived,
+      launchAmount: month.launchAmount
+    })),
+    updatedAt: new Date().toISOString(),
+    ...extra
+  });
 
-    const planningRef = ref(database, planningPath(user.uid, selectedYear));
-    await set(planningRef, {
-      config,
-      summary: {
-        totalNetPayroll: projection.summary.totalNetPayroll,
-        totalReceived: projection.summary.totalReceived,
-        totalFgts: projection.summary.totalFgts,
-        totalThirteenth: projection.summary.totalThirteenth,
-        totalVacation: projection.summary.totalVacation
-      },
-      months: projection.months.map((month) => ({
-        monthKey: month.monthKey,
-        monthLabel: month.monthLabel,
-        workedDays: month.workedDays,
-        vacationDays: month.vacationDays,
-        netPayroll: month.netPayroll,
-        totalReceived: month.totalReceived,
-        launchAmount: month.launchAmount
-      })),
-      updatedAt: new Date().toISOString(),
-      ...extra
-    });
+  const persistPlanning = async () => {
+    if (!user || !selectedYear) return;
+    await set(ref(database, planningPath(user.uid, selectedYear)), planningData());
   };
 
   const handleSavePlanning = async () => {
@@ -178,66 +183,30 @@ export default function SalaryCalculator() {
       return;
     }
 
-    const launchDay = Number(config.launchDay);
-    if (!Number.isInteger(launchDay) || launchDay < 1 || launchDay > 31) {
-      setStatusMessage('Informe um dia de lançamento válido entre 1 e 31.');
-      return;
-    }
-
     setIsApplying(true);
     setStatusMessage('');
 
     try {
-      let previousFinalBalance = 0;
+      const sourceYear = Number(selectedYear);
+      const payments = buildSalaryPayments(config, sourceYear, projection);
+      const years = [sourceYear - 1, sourceYear, sourceYear + 1];
+      const snapshots = await Promise.all(years.map((year) => get(ref(database, `users/${user.uid}/${year}`))));
+      const updates = {};
 
-      await persistPlanning({ appliedAt: new Date().toISOString() });
-
-      for (let monthIndex = 0; monthIndex < projection.months.length; monthIndex += 1) {
-        const month = projection.months[monthIndex];
-        const monthRef = ref(database, `users/${user.uid}/${selectedYear}/${month.monthKey}`);
-        const snapshot = await get(monthRef);
-        const existingMonthData = snapshot.val() || {};
-        const existingTransactions = existingMonthData.transactions
-          ? Object.values(existingMonthData.transactions)
-          : [];
-        const salaryTransactionId = `salary-${selectedYear}-${month.monthKey}`;
-        const salaryTransaction = {
-          id: salaryTransactionId,
-          description: 'Salário',
-          credit: month.launchAmount,
-          debit: 0,
-          day: String(launchDay),
-          tithe: false,
-          dayBalance: 0,
-          isSalaryProjection: true
-        };
-
-        const transactionsWithoutSalary = existingTransactions.filter(
-          (transaction) => transaction.id !== salaryTransactionId
-        );
-
-        const updatedTransactions = month.launchAmount > 0
-          ? sortTransactionsByDay([...transactionsWithoutSalary, salaryTransaction])
-          : sortTransactionsByDay(transactionsWithoutSalary);
-
-        const normalizedMonthData = recalculateMonthData({
-          ...existingMonthData,
-          initialBalance: monthIndex === 0
-            ? (existingMonthData.initialBalance ?? '0.00')
-            : previousFinalBalance.toFixed(2),
-          creditCardBalance: existingMonthData.creditCardBalance ?? '0.00',
-          investmentTotal: existingMonthData.investmentTotal ?? 0,
-          transactions: updatedTransactions
-        });
-
-        await set(monthRef, normalizedMonthData);
-        previousFinalBalance = Number(normalizedMonthData.finalBalance) || 0;
+      for (const [yearIndex, year] of years.entries()) {
+        const yearData = snapshots[yearIndex].val() || {};
+        const monthUpdates = prepareSalaryYearUpdates(yearData, payments, sourceYear, year);
+        for (const [monthKey, monthData] of Object.entries(monthUpdates)) {
+          updates[`${year}/${monthKey}`] = monthData;
+        }
       }
 
-      setStatusMessage('Salários lançados e atualizados em todos os meses do ano selecionado.');
+      updates[`salaryPlanning/${selectedYear}`] = planningData({ appliedAt: new Date().toISOString() });
+      await update(ref(database, `users/${user.uid}`), updates);
+      setStatusMessage('Lançamentos atualizados nas datas de pagamento, inclusive nos anos vizinhos quando necessário.');
     } catch (error) {
       console.error('Erro ao lançar salários nos meses:', error);
-      setStatusMessage('Não foi possível aplicar os salários aos meses.');
+      setStatusMessage(`Não foi possível aplicar os lançamentos: ${error.message}`);
     } finally {
       setIsApplying(false);
     }
@@ -339,7 +308,7 @@ export default function SalaryCalculator() {
         icon="money_off"
       />
       <InputField
-        label="Dia do lançamento"
+        label="Dia do pagamento do salário"
         id="launchDay"
         type="number"
         value={config.launchDay}
@@ -407,8 +376,10 @@ export default function SalaryCalculator() {
                 : `Tabelas de referência: ${projection.tableYear}.`}
             </p>
             <p style={{ marginBottom: '1rem', color: 'var(--color-text-secondary, #666)' }}>
-              Sem informar adiantamento anterior, o recebimento inclui uma estimativa do adiantamento de férias no mesmo mês.
-              Caso já tenha recebido antes, informe o valor em Ajustes Mensais; esse pagamento anterior não é lançado automaticamente.
+              O salário da competência é lançado no mês seguinte. Férias são lançadas três dias corridos antes do início;
+              as parcelas do 13º são lançadas no dia 30 dos meses selecionados. Quando o mês não tiver o dia informado
+              para o salário ou o 13º, usa-se o último dia. Pagamentos podem ser lançados em anos vizinhos.
+              Se as férias já foram recebidas, informe o valor em Ajustes Mensais para não lançá-las novamente.
             </p>
             {renderBaseFieldGrid()}
             <div style={{ display: 'flex', gap: '1rem', flexWrap: 'wrap', marginTop: '1.5rem' }}>
@@ -465,7 +436,7 @@ export default function SalaryCalculator() {
                     onChange={(event) => updateVacationPeriod(period.id, 'startDay', event.target.value)}
                     icon="today"
                     min="1"
-                    max="30"
+                    max="31"
                   />
                   <InputField
                     label="Dias de férias"
@@ -623,7 +594,7 @@ export default function SalaryCalculator() {
                 <p style={{ fontSize: '1.2rem', color: 'var(--color-primary)' }}>{projection.summary.formatted.totalNetPayroll}</p>
               </div>
               <div>
-                <strong>Total efetivamente recebido</strong>
+                <strong>Total estimado por competência</strong>
                 <p style={{ fontSize: '1.2rem', color: 'var(--color-success)' }}>{projection.summary.formatted.totalReceived}</p>
               </div>
               <div>
@@ -642,6 +613,28 @@ export default function SalaryCalculator() {
           </Card>
 
           <Card>
+            <span className="card-title">Pagamentos previstos</span>
+            {scheduleError ? <p role="alert">{scheduleError}</p> : (
+              <div style={{ overflowX: 'auto' }}>
+                <table style={{ width: '100%', borderCollapse: 'collapse' }}>
+                  <thead><tr><th>Data</th><th>Descrição</th><th>Valor</th></tr></thead>
+                  <tbody>
+                    {[...scheduledPayments].sort((a, b) =>
+                      a.year - b.year || monthsLowercase.indexOf(a.monthKey) - monthsLowercase.indexOf(b.monthKey) || Number(a.day) - Number(b.day)
+                    ).map((payment) => (
+                      <tr key={payment.id}>
+                        <td>{payment.day.padStart(2, '0')}/{String(monthsLowercase.indexOf(payment.monthKey) + 1).padStart(2, '0')}/{payment.year}</td>
+                        <td>{payment.description}</td>
+                        <td>{payment.credit.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </Card>
+
+          <Card>
             <span className="card-title">Projeção Mês a Mês</span>
             <div style={{ overflowX: 'auto' }}>
               <table style={{ width: '100%', borderCollapse: 'collapse', minWidth: '1080px' }}>
@@ -657,8 +650,7 @@ export default function SalaryCalculator() {
                     <th style={{ textAlign: 'left', padding: '0.75rem' }}>FGTS</th>
                     <th style={{ textAlign: 'left', padding: '0.75rem' }}>Descontos</th>
                     <th style={{ textAlign: 'left', padding: '0.75rem' }}>Líquido folha</th>
-                    <th style={{ textAlign: 'left', padding: '0.75rem' }}>Recebimento total</th>
-                    <th style={{ textAlign: 'left', padding: '0.75rem' }}>Lançamento</th>
+                    <th style={{ textAlign: 'left', padding: '0.75rem' }}>Total da competência</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -675,7 +667,6 @@ export default function SalaryCalculator() {
                       <td style={{ padding: '0.75rem' }}>{month.formatted.totalDiscounts}</td>
                       <td style={{ padding: '0.75rem' }}>{month.formatted.netPayroll}</td>
                       <td style={{ padding: '0.75rem' }}>{month.formatted.totalReceived}</td>
-                      <td style={{ padding: '0.75rem', color: 'var(--color-primary)' }}>{month.formatted.launchAmount}</td>
                     </tr>
                   ))}
                 </tbody>
