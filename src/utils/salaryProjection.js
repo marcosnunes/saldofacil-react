@@ -51,6 +51,25 @@ function roundCurrency(value) {
   return Math.round((Number(value) || 0) * 100 + 1e-8) / 100;
 }
 
+function distributeAmount(amount, weights) {
+  if (amount < 0 || weights.some((weight) => !Number.isFinite(weight) || weight < 0)) {
+    throw new Error('Os valores de férias não podem ser negativos.');
+  }
+  const totalWeight = weights.reduce((sum, weight) => sum + weight, 0);
+  if (amount === 0) return weights.map(() => 0);
+  if (totalWeight <= 0) throw new Error('Não foi possível ratear os valores de férias.');
+
+  const cents = Math.round(amount * 100);
+  const shares = weights.map((weight, index) => {
+    const exact = cents * weight / totalWeight;
+    return { index, cents: Math.floor(exact), fraction: exact - Math.floor(exact) };
+  });
+  const remaining = cents - shares.reduce((sum, share) => sum + share.cents, 0);
+  const ranked = [...shares].sort((a, b) => b.fraction - a.fraction || a.index - b.index);
+  for (let index = 0; index < remaining; index += 1) ranked[index].cents += 1;
+  return shares.map((share) => share.cents / 100);
+}
+
 function clamp(value, min, max) {
   return Math.min(Math.max(value, min), max);
 }
@@ -88,14 +107,7 @@ export function calculateBracketTax(baseValue, table) {
 
 export function calculateInss(baseValue, table) {
   const base = Math.max(0, toNumber(baseValue));
-  let lowerLimit = 0;
-  let contribution = 0;
-  for (const bracket of table) {
-    contribution += Math.max(0, Math.min(base, bracket.limit) - lowerLimit) * bracket.rate;
-    lowerLimit = bracket.limit;
-    if (base <= bracket.limit) break;
-  }
-  return roundCurrency(contribution);
+  return calculateBracketTax(Math.min(base, table[table.length - 1].limit), table);
 }
 
 export function calculateIrrf(income, inss, dependents, tables) {
@@ -149,7 +161,7 @@ export function createDefaultSalaryConfig() {
     mealAllowanceDiscountRate: '20',
     transportPerDay: '12',
     transportMaxPercent: '6',
-    launchDay: '5',
+    launchDay: '3',
     dependents: '0',
     otherDeductionsDefault: '0',
     thirteenthFirstMonthIndex: '10',
@@ -318,8 +330,10 @@ export function buildSalaryProjection(config, year) {
 
     const inssSalaryBase = roundCurrency(regularSalary + extra50Amount + extra100Amount);
     const inssVacationBase = roundCurrency(vacationAmount + vacationThird + vacationExtraAmount);
-    const inssSalary = calculateInss(inssSalaryBase, taxTables.inss);
-    const inssVacation = roundCurrency(calculateInss(inssSalaryBase + inssVacationBase, taxTables.inss) - inssSalary);
+    const totalInssBase = roundCurrency(inssSalaryBase + inssVacationBase);
+    const totalInss = calculateInss(totalInssBase, taxTables.inss);
+    const inssSalary = totalInssBase > 0 ? roundCurrency(totalInss * inssSalaryBase / totalInssBase) : 0;
+    const inssVacation = roundCurrency(totalInss - inssSalary);
     const inssThirteenth = secondThirteenthMonth === monthIndex
       ? calculateInss(monthSalary, taxTables.inss)
       : 0;
@@ -345,9 +359,13 @@ export function buildSalaryProjection(config, year) {
     );
     const otherDeductions = roundCurrency(toNumber(override.otherDeductions, otherDefault));
 
+    const vacationIrrfBase = roundCurrency(vacationAmount + vacationThird + vacationExtraAmount + abonoThird);
+    const vacationIrrf = irrfComponents > 0
+      ? roundCurrency(regularIrrf.tax * vacationIrrfBase / irrfComponents)
+      : 0;
     const estimatedVacationAdvance = vacationDays > 0 || abonoDays > 0
       ? roundCurrency(
-        vacationAmount + vacationThird + abonoAmount + abonoThird + vacationExtraAmount + abonoExtraAmount - inssVacation
+        vacationAmount + vacationThird + abonoAmount + abonoThird + vacationExtraAmount + abonoExtraAmount - inssVacation - vacationIrrf
       )
       : 0;
     const hasPriorAdvance = override.priorVacationAdvance !== '' && override.priorVacationAdvance != null;
@@ -399,6 +417,7 @@ export function buildSalaryProjection(config, year) {
       inssVacation,
       inssThirteenth,
       irrfThirteenth,
+      vacationIrrf,
       vacationParts: monthVacation.periods,
       hasPriorAdvance,
       irrfBase,
@@ -507,16 +526,27 @@ export function buildSalaryPayments(config, year, projection) {
       throw new Error(`O 13º líquido de ${month.monthLabel} é negativo; ajuste os valores antes de lançar.`);
     }
     if (month.hasPriorAdvance || month.vacationAdvance <= 0 || month.vacationParts.length === 0) continue;
-    let remaining = month.vacationAdvance;
-    const weights = month.vacationParts.map((part) => {
-      return (part.allocatedDays + part.abonoDays) * toNumber(config.hoursPerDay) * 4 / 3
-        + part.vacationExtraHours + part.abonoExtraHours;
-    });
-    const totalWeight = weights.reduce((sum, weight) => sum + weight, 0);
+    const vacationDays = month.vacationParts.map((part) => part.allocatedDays);
+    const abonoDays = month.vacationParts.map((part) => part.abonoDays);
+    const vacationExtraHours = month.vacationParts.map((part) => part.vacationExtraHours);
+    const abonoExtraHours = month.vacationParts.map((part) => part.abonoExtraHours);
+    const vacationAmounts = distributeAmount(month.vacationAmount, vacationDays);
+    const vacationThirds = distributeAmount(month.vacationThird, vacationDays);
+    const abonoAmounts = distributeAmount(month.abonoAmount, abonoDays);
+    const abonoThirds = distributeAmount(month.abonoThird, abonoDays);
+    const vacationExtras = distributeAmount(month.vacationExtraAmount, vacationExtraHours);
+    const abonoExtras = distributeAmount(month.abonoExtraAmount, abonoExtraHours);
+    const inssBases = vacationAmounts.map((amount, index) =>
+      roundCurrency(amount + vacationThirds[index] + vacationExtras[index])
+    );
+    const irrfBases = inssBases.map((amount, index) => roundCurrency(amount + abonoThirds[index]));
+    const inssShares = distributeAmount(month.inssVacation, inssBases);
+    const irrfShares = distributeAmount(month.vacationIrrf, irrfBases);
     month.vacationParts.forEach((part, index) => {
-      const amount = index === month.vacationParts.length - 1
-        ? remaining : Math.min(remaining, roundCurrency(month.vacationAdvance * weights[index] / totalWeight));
-      remaining = roundCurrency(remaining - amount);
+      const amount = roundCurrency(
+        inssBases[index] + abonoAmounts[index] + abonoThirds[index] + abonoExtras[index] -
+        inssShares[index] - irrfShares[index]
+      );
       const payment = vacationPayments.get(part.id);
       if (payment) payment.amount = roundCurrency(payment.amount + amount);
     });

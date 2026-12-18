@@ -376,7 +376,8 @@ export default function SalaryCalculator() {
                 : `Tabelas de referência: ${projection.tableYear}.`}
             </p>
             <p style={{ marginBottom: '1rem', color: 'var(--color-text-secondary, #666)' }}>
-              O salário da competência é lançado no mês seguinte. Férias são lançadas três dias corridos antes do início;
+              O salário da competência é lançado no dia informado do mês seguinte (padrão: dia 03).
+              Em planejamentos salvos, confira o dia de pagamento configurado. Férias são lançadas três dias corridos antes do início;
               as parcelas do 13º são lançadas no dia 30 dos meses selecionados. Quando o mês não tiver o dia informado
               para o salário ou o 13º, usa-se o último dia. Pagamentos podem ser lançados em anos vizinhos.
               Se as férias já foram recebidas, informe o valor em Ajustes Mensais para não lançá-las novamente.
@@ -616,16 +617,22 @@ export default function SalaryCalculator() {
             <span className="card-title">Pagamentos previstos</span>
             {scheduleError ? <p role="alert">{scheduleError}</p> : (
               <div style={{ overflowX: 'auto' }}>
-                <table style={{ width: '100%', borderCollapse: 'collapse' }}>
-                  <thead><tr><th>Data</th><th>Descrição</th><th>Valor</th></tr></thead>
+                <table style={{ width: '100%', borderCollapse: 'collapse', minWidth: '360px' }}>
+                  <thead>
+                    <tr>
+                      <th scope="col" style={{ textAlign: 'left', padding: '0.75rem' }}>Data</th>
+                      <th scope="col" style={{ textAlign: 'left', padding: '0.75rem' }}>Descrição</th>
+                      <th scope="col" style={{ textAlign: 'right', padding: '0.75rem' }}>Valor</th>
+                    </tr>
+                  </thead>
                   <tbody>
                     {[...scheduledPayments].sort((a, b) =>
                       a.year - b.year || monthsLowercase.indexOf(a.monthKey) - monthsLowercase.indexOf(b.monthKey) || Number(a.day) - Number(b.day)
                     ).map((payment) => (
-                      <tr key={payment.id}>
-                        <td>{payment.day.padStart(2, '0')}/{String(monthsLowercase.indexOf(payment.monthKey) + 1).padStart(2, '0')}/{payment.year}</td>
-                        <td>{payment.description}</td>
-                        <td>{payment.credit.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })}</td>
+                      <tr key={payment.id} style={{ borderTop: '1px solid #e5e7eb' }}>
+                        <td style={{ padding: '0.75rem', whiteSpace: 'nowrap' }}>{payment.day.padStart(2, '0')}/{String(monthsLowercase.indexOf(payment.monthKey) + 1).padStart(2, '0')}/{payment.year}</td>
+                        <td style={{ padding: '0.75rem' }}>{payment.description}</td>
+                        <td style={{ padding: '0.75rem', textAlign: 'right', whiteSpace: 'nowrap' }}>{payment.credit.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })}</td>
                       </tr>
                     ))}
                   </tbody>
