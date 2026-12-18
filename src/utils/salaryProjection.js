@@ -486,9 +486,25 @@ export function buildSalaryPayments(config, year, projection) {
   if (!Number.isInteger(launchDay) || launchDay < 1 || launchDay > 31) {
     throw new Error('Informe um dia de lançamento válido entre 1 e 31.');
   }
+  const firstThirteenthMonth = Number(config.thirteenthFirstMonthIndex);
+  const secondThirteenthMonth = Number(config.thirteenthSecondMonthIndex);
+  if (config.thirteenthFirstMonthIndex === '' || config.thirteenthFirstMonthIndex == null ||
+      config.thirteenthSecondMonthIndex === '' || config.thirteenthSecondMonthIndex == null ||
+      !Number.isInteger(firstThirteenthMonth) || !Number.isInteger(secondThirteenthMonth) ||
+      firstThirteenthMonth < 0 || firstThirteenthMonth > 11 ||
+      secondThirteenthMonth < 0 || secondThirteenthMonth > 11 ||
+      firstThirteenthMonth >= secondThirteenthMonth) {
+    throw new Error('A 1ª parcela do 13º deve ser em um mês anterior à 2ª parcela.');
+  }
   const payments = [];
   const vacationPayments = new Map();
+  const vacationIds = new Set();
+  const vacationRanges = [];
   for (const period of config.vacationPeriods) {
+    if (vacationIds.has(period.id)) {
+      throw new Error('Há períodos de férias com identificadores duplicados. Remova-os e cadastre-os novamente.');
+    }
+    vacationIds.add(period.id);
     const days = Number(period.totalDays);
     if (period.totalDays === '' || days === 0) continue;
     if (period.startMonthIndex === '' || period.startMonthIndex == null) {
@@ -501,10 +517,15 @@ export function buildSalaryPayments(config, year, projection) {
         !Number.isInteger(days) || days < 1 || days > 90) {
       throw new Error('Informe uma data válida e de 1 a 90 dias para cada período de férias.');
     }
+    const start = new Date(Date.UTC(year, month, day));
     const end = new Date(Date.UTC(year, month, day + days - 1));
     if (end.getUTCFullYear() !== year) {
       throw new Error('Férias que terminam no ano seguinte ainda não podem ser lançadas automaticamente. Ajuste o período antes de continuar.');
     }
+    if (vacationRanges.some((range) => start <= range.end && end >= range.start)) {
+      throw new Error('Os períodos de férias não podem ter datas sobrepostas ou duplicadas.');
+    }
+    vacationRanges.push({ start, end });
     const date = new Date(Date.UTC(year, month, day - 3));
     vacationPayments.set(period.id, { date, amount: 0 });
   }
@@ -512,7 +533,7 @@ export function buildSalaryPayments(config, year, projection) {
   for (const month of projection.months) {
     const salaryDate = new Date(Date.UTC(year, month.monthIndex + 1, 1));
     salaryDate.setUTCDate(Math.min(launchDay, new Date(Date.UTC(salaryDate.getUTCFullYear(), salaryDate.getUTCMonth() + 1, 0)).getUTCDate()));
-    const thirteenthNet = roundCurrency(month.thirteenthAmount - month.inssThirteenth - month.irrfThirteenth);
+    const thirteenthNet = roundCurrency(month.thirteenthAmount - month.inssThirteenth);
     const salaryAmount = roundCurrency(month.netPayroll - thirteenthNet);
     if (salaryAmount > 0) {
       payments.push({ id: `salary-projection-${year}-salary-${month.monthKey}`, description: 'Salário', amount: salaryAmount, date: salaryDate });

@@ -79,6 +79,8 @@ test('adiantamentos de férias e salários líquidos seguem a referência da fol
     mealAllowanceJanToMar: '900', mealAllowanceAprToDec: '1006'
   });
   for (const month of Object.values(config.monthlyOverrides)) month.transportDays = '0';
+  config.monthlyOverrides.april.otherDeductions = '60';
+  config.monthlyOverrides.november.otherDeductions = '60';
   config.vacationPeriods = [
     { ...salary.createEmptyVacationPeriod(), id: 'july', startMonthIndex: '6', startDay: '12', totalDays: '14', abonoDays: '10' },
     { ...salary.createEmptyVacationPeriod(), id: 'december', startMonthIndex: '11', startDay: '20', totalDays: '6' }
@@ -93,8 +95,20 @@ test('adiantamentos de férias e salários líquidos seguem a referência da fol
   assert.equal(projection.months[11].netPayroll, 5380.82);
   assert.equal(find('vacation-july').credit, 4866.07);
   assert.equal(find('vacation-december').credit, 1194.36);
+  assert.deepEqual([find('vacation-july').monthKey, find('vacation-july').day], ['july', '9']);
+  assert.deepEqual([find('vacation-december').monthKey, find('vacation-december').day], ['december', '17']);
   assert.deepEqual([find('salary-july').year, find('salary-july').monthKey, find('salary-july').day, find('salary-july').credit], [2027, 'august', '3', 2022.53]);
-  assert.deepEqual([find('salary-december').year, find('salary-december').monthKey, find('salary-december').day, find('salary-december').credit], [2028, 'january', '3', 3381.88]);
+  assert.deepEqual([find('salary-november').monthKey, find('salary-november').day, find('salary-november').credit], ['december', '3', 4356.77]);
+  assert.equal(find('thirteenth-december').credit, 2084.19);
+  assert.deepEqual([find('salary-december').year, find('salary-december').monthKey, find('salary-december').day, find('salary-december').credit], [2028, 'january', '3', 3296.63]);
+  assert.equal(Math.round((find('salary-november').credit + find('vacation-december').credit) * 100) / 100, 5551.13);
+  assert.deepEqual(projection.months.map((month, index) =>
+    Math.round((month.netPayroll - month.thirteenthAmount + month.inssThirteenth +
+      (projection.months[index + 1]?.vacationAdvance || 0)) * 100) / 100
+  ), [
+    4200.76, 4200.76, 4437.97, 4356.77, 4416.77, 9282.84,
+    2022.53, 4416.77, 4416.77, 4416.77, 5551.13, 3296.63
+  ]);
 });
 
 test('mudanças no mês das férias e no reajuste recalculam salário, férias e data de pagamento', () => {
@@ -163,7 +177,7 @@ test('salários são pagos no mês seguinte e 13º líquido em novembro e dezemb
   const december = find('thirteenth-december');
   assert.deepEqual([november.monthKey, november.day, november.credit], ['november', '30', projection.months[10].thirteenthAmount]);
   assert.equal(december.day, '30');
-  assert.equal(december.credit, Math.round((projection.months[11].thirteenthAmount - projection.months[11].inssThirteenth - projection.months[11].irrfThirteenth) * 100) / 100);
+  assert.equal(december.credit, Math.round((projection.months[11].thirteenthAmount - projection.months[11].inssThirteenth) * 100) / 100);
   assert.equal(find('salary-december').credit, Math.round((projection.months[11].netPayroll - december.credit) * 100) / 100);
 });
 
@@ -171,6 +185,39 @@ test('preserva dia de pagamento escolhido em planejamento salvo', () => {
   const config = salary.mergeSalaryConfig({ launchDay: '15' });
   const payments = salary.buildSalaryPayments(config, 2027, salary.buildSalaryProjection(config, 2027));
   assert.equal(payments.find((payment) => payment.id.endsWith('salary-january')).day, '15');
+});
+
+test('impede parcelas do 13º no mesmo mês ou em ordem invertida', () => {
+  const config = salary.createDefaultSalaryConfig();
+  for (const [first, second] of [['10', '10'], ['11', '10'], ['', '11'], ['10', '12']]) {
+    config.thirteenthFirstMonthIndex = first;
+    config.thirteenthSecondMonthIndex = second;
+    assert.throws(() => salary.buildSalaryPayments(config, 2027, salary.buildSalaryProjection(config, 2027)), /1ª parcela.*anterior/);
+  }
+  config.thirteenthFirstMonthIndex = '6';
+  config.thirteenthSecondMonthIndex = '9';
+  const payments = salary.buildSalaryPayments(config, 2027, salary.buildSalaryProjection(config, 2027));
+  assert.ok(payments.some((payment) => payment.id.endsWith('thirteenth-july')));
+  assert.ok(payments.some((payment) => payment.id.endsWith('thirteenth-october')));
+});
+
+test('impede férias duplicadas ou sobrepostas, inclusive entre meses', () => {
+  const config = salary.createDefaultSalaryConfig();
+  const period = (id, month, day, days) => ({
+    ...salary.createEmptyVacationPeriod(), id, startMonthIndex: String(month),
+    startDay: String(day), totalDays: String(days)
+  });
+  const first = period('a', 5, 25, 10);
+  for (const second of [period('b', 5, 25, 10), period('b', 6, 1, 5), period('b', 6, 3, 5)]) {
+    config.vacationPeriods = [second, first];
+    assert.throws(() => salary.buildSalaryPayments(config, 2027, salary.buildSalaryProjection(config, 2027)), /sobrepostas ou duplicadas/);
+  }
+  config.vacationPeriods = [first, period('a', 6, 5, 5)];
+  assert.throws(() => salary.buildSalaryPayments(config, 2027, salary.buildSalaryProjection(config, 2027)), /identificadores duplicados/);
+  config.vacationPeriods = [first, period('b', 6, 5, 5)];
+  const payments = salary.buildSalaryPayments(config, 2027, salary.buildSalaryProjection(config, 2027));
+  assert.ok(payments.some((payment) => payment.id.endsWith('vacation-a')));
+  assert.ok(payments.some((payment) => payment.id.endsWith('vacation-b')));
 });
 
 test('férias são pagas três dias antes e períodos abrangendo meses geram um único pagamento', () => {

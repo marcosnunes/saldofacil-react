@@ -162,6 +162,10 @@ export default function SalaryCalculator() {
       setStatusMessage('Faça login e selecione um ano antes de salvar o planejamento.');
       return;
     }
+    if (scheduleError) {
+      setStatusMessage(`Não foi possível salvar o planejamento: ${scheduleError}`);
+      return;
+    }
 
     setIsSaving(true);
     setStatusMessage('');
@@ -382,12 +386,20 @@ export default function SalaryCalculator() {
               para o salário ou o 13º, usa-se o último dia. Pagamentos podem ser lançados em anos vizinhos.
               Se as férias já foram recebidas, informe o valor em Ajustes Mensais para não lançá-las novamente.
             </p>
+            <p style={{ marginBottom: '1rem', color: 'var(--color-text-secondary, #666)' }}>
+              Na segunda parcela do 13º é descontado o INSS; o IRRF do 13º integra os descontos do salário da competência.
+            </p>
             {renderBaseFieldGrid()}
+            {scheduleError && (
+              <p role="alert" style={{ marginTop: '1rem', color: '#b91c1c' }}>
+                Corrija o planejamento antes de salvar ou lançar: {scheduleError}
+              </p>
+            )}
             <div style={{ display: 'flex', gap: '1rem', flexWrap: 'wrap', marginTop: '1.5rem' }}>
-              <button type="button" className="btn" onClick={handleSavePlanning} disabled={isSaving || isApplying}>
+              <button type="button" className="btn" onClick={handleSavePlanning} disabled={isSaving || isApplying || Boolean(scheduleError)}>
                 {isSaving ? 'Salvando...' : 'Salvar planejamento'}
               </button>
-              <button type="button" className="btn btn-nav" onClick={handleApplyToMonths} disabled={isSaving || isApplying}>
+              <button type="button" className="btn btn-nav" onClick={handleApplyToMonths} disabled={isSaving || isApplying || Boolean(scheduleError)}>
                 {isApplying ? 'Lançando salários...' : 'Lançar salários nos meses'}
               </button>
             </div>
@@ -587,7 +599,7 @@ export default function SalaryCalculator() {
             </div>
           </Card>
 
-          <Card>
+          {!scheduleError && <Card>
             <span className="card-title">Resumo Anual</span>
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '1rem' }}>
               <div>
@@ -611,11 +623,11 @@ export default function SalaryCalculator() {
                 <p style={{ fontSize: '1.2rem' }}>{projection.summary.formatted.totalFgts}</p>
               </div>
             </div>
-          </Card>
+          </Card>}
 
           <Card>
             <span className="card-title">Pagamentos previstos</span>
-            {scheduleError ? <p role="alert">{scheduleError}</p> : (
+            {scheduleError ? <p>{scheduleError}</p> : (
               <div style={{ overflowX: 'auto' }}>
                 <table style={{ width: '100%', borderCollapse: 'collapse', minWidth: '360px' }}>
                   <thead>
@@ -641,7 +653,7 @@ export default function SalaryCalculator() {
             )}
           </Card>
 
-          <Card>
+          {!scheduleError && <Card>
             <span className="card-title">Projeção Mês a Mês</span>
             <div style={{ overflowX: 'auto' }}>
               <table style={{ width: '100%', borderCollapse: 'collapse', minWidth: '1080px' }}>
@@ -679,7 +691,7 @@ export default function SalaryCalculator() {
                 </tbody>
               </table>
             </div>
-          </Card>
+          </Card>}
         </div>
       </div>
     </>
